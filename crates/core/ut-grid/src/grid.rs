@@ -88,13 +88,28 @@ impl Cell {
 }
 
 /// A rectangular buffer of cells with attached scrollback.
+///
+/// Every row (on screen and in scrollback) carries a *wrapped* flag: `true`
+/// when the row ended because text ran into the right margin and carried on
+/// to the next row (DECAWM auto-wrap), `false` when it ended with a real
+/// line break. That one bit is what lets [`Grid::reflow`] re-wrap text when
+/// the window's width changes instead of chopping lines at the old width —
+/// the same idea as Alacritty's `WRAPLINE` cell flag.
 #[derive(Debug, Clone)]
 pub struct Grid {
     pub cols: usize,
     pub rows: usize,
     cells: Vec<Cell>,
-    pub scrollback: VecDeque<Vec<Cell>>,
+    wrapped: Vec<bool>,
+    scrollback: VecDeque<Vec<Cell>>,
+    scrollback_wrapped: VecDeque<bool>,
     pub scrollback_limit: usize,
+    /// Total rows ever pushed into scrollback (including ones since dropped
+    /// off the front by `scrollback_limit`). Gives every line a stable
+    /// absolute number — see [`Grid::first_line_number`] — so a scrolled-back
+    /// view or a selection can stay pinned to the same text while new
+    /// output keeps arriving underneath it.
+    lines_pushed: u64,
 }
 
 impl Grid {
@@ -103,8 +118,11 @@ impl Grid {
             cols,
             rows,
             cells: vec![Cell::blank(); cols * rows],
+            wrapped: vec![false; rows],
             scrollback: VecDeque::new(),
+            scrollback_wrapped: VecDeque::new(),
             scrollback_limit: 10_000,
+            lines_pushed: 0,
         }
     }
 
@@ -137,10 +155,35 @@ impl Grid {
         &mut self.cells[start..start + self.cols]
     }
 
+    /// Whether on-screen `row` continues onto the next row (soft wrap).
+    pub fn is_wrapped(&self, row: usize) -> bool {
+        self.wrapped.get(row).copied().unwrap_or(false)
+    }
+
+    pub fn set_wrapped(&mut self, row: usize, wrapped: bool) {
+        if let Some(w) = self.wrapped.get_mut(row) {
+            *w = wrapped;
+        }
+    }
+
     /// Clear a full row to blanks with the given style (used for erase-with-bg).
     pub fn clear_row(&mut self, row: usize, style: Style) {
         for c in self.row_mut(row) {
             *c = Cell::blank_with_style(style);
+        }
+        self.wrapped[row] = false;
+    }
+
+    fn push_scrollback(&mut self, row: Vec<Cell>, wrapped: bool) {
+        if self.scrollback_limit == 0 {
+            return;
+        }
+        self.scrollback.push_back(row);
+        self.scrollback_wrapped.push_back(wrapped);
+        self.lines_pushed += 1;
+        while self.scrollback.len() > self.scrollback_limit {
+            self.scrollback.pop_front();
+            self.scrollback_wrapped.pop_front();
         }
     }
 
@@ -151,16 +194,15 @@ impl Grid {
     pub fn scroll_up(&mut self, top: usize, bottom: usize, n: usize, style: Style, save_to_scrollback: bool) {
         let n = n.min(bottom - top + 1);
         for _ in 0..n {
-            let first = self.row(top).to_vec();
             if save_to_scrollback && top == 0 {
-                self.scrollback.push_back(first);
-                while self.scrollback.len() > self.scrollback_limit {
-                    self.scrollback.pop_front();
-                }
+                let first = self.row(top).to_vec();
+                let wrapped = self.wrapped[top];
+                self.push_scrollback(first, wrapped);
             }
             for r in top..bottom {
                 let next = self.row(r + 1).to_vec();
                 self.row_mut(r).clone_from_slice(&next);
+                self.wrapped[r] = self.wrapped[r + 1];
             }
             self.clear_row(bottom, style);
         }
@@ -173,12 +215,16 @@ impl Grid {
             for r in (top + 1..=bottom).rev() {
                 let prev = self.row(r - 1).to_vec();
                 self.row_mut(r).clone_from_slice(&prev);
+                self.wrapped[r] = self.wrapped[r - 1];
             }
             self.clear_row(top, style);
         }
     }
 
     /// Resize the grid, preserving the top-left content where possible.
+    /// No re-wrapping: this is for the alternate screen, whose full-screen
+    /// programs (vim, htop, less) redraw themselves on SIGWINCH anyway. The
+    /// primary screen uses [`Grid::reflow`].
     pub fn resize(&mut self, cols: usize, rows: usize, style: Style) {
         let mut new_cells = vec![Cell::blank_with_style(style); cols * rows];
         for r in 0..rows.min(self.rows) {
@@ -187,6 +233,7 @@ impl Grid {
             }
         }
         self.cells = new_cells;
+        self.wrapped.resize(rows, false);
         self.cols = cols;
         self.rows = rows;
     }
@@ -194,4 +241,240 @@ impl Grid {
     pub fn total_scrollback_lines(&self) -> usize {
         self.scrollback.len()
     }
+
+    /// One scrollback row, oldest first (`0` is the oldest line still kept).
+    pub fn scrollback_row(&self, index: usize) -> Option<&[Cell]> {
+        self.scrollback.get(index).map(|r| r.as_slice())
+    }
+
+    pub fn scrollback_row_wrapped(&self, index: usize) -> bool {
+        self.scrollback_wrapped.get(index).copied().unwrap_or(false)
+    }
+
+    /// Drop all scrollback (ED 3, "clear scrollback").
+    pub fn clear_scrollback(&mut self) {
+        self.scrollback.clear();
+        self.scrollback_wrapped.clear();
+    }
+
+    /// Total rows ever pushed into scrollback — see the field docs.
+    pub fn lines_pushed(&self) -> u64 {
+        self.lines_pushed
+    }
+
+    /// The absolute line number of the oldest scrollback row still kept.
+    /// Scrollback row `i` is line `first_line_number() + i`; on-screen row
+    /// `r` is line `lines_pushed() + r`. Both stay fixed as new output
+    /// scrolls in, which is what selections and the scrolled-back view are
+    /// anchored to.
+    pub fn first_line_number(&self) -> u64 {
+        self.lines_pushed - self.scrollback.len() as u64
+    }
+
+    /// The row with absolute line number `line` (see
+    /// [`Grid::first_line_number`]), whether it's in scrollback or on
+    /// screen, plus its wrapped flag. `None` once it has dropped off the
+    /// front of scrollback or is past the bottom of the screen.
+    pub fn line(&self, line: u64) -> Option<(&[Cell], bool)> {
+        let first = self.first_line_number();
+        if line < first {
+            return None;
+        }
+        let idx = (line - first) as usize;
+        if idx < self.scrollback.len() {
+            return Some((&self.scrollback[idx], self.scrollback_wrapped[idx]));
+        }
+        let r = idx - self.scrollback.len();
+        if r < self.rows {
+            Some((self.row(r), self.wrapped[r]))
+        } else {
+            None
+        }
+    }
+
+    /// Resize with re-wrapping, for the primary screen. `cursor` is
+    /// `(col, row, wrap_pending)` before the resize; returns the cursor's
+    /// new `(col, row)`.
+    ///
+    /// How it works:
+    /// 1. Take every scrollback row plus the screen down to the last row
+    ///    that holds anything (or the cursor, if that's lower). Blank rows
+    ///    below that are dropped, so shrinking the window doesn't push the
+    ///    prompt off the bottom.
+    /// 2. If the width changed, join soft-wrapped rows back into whole
+    ///    logical lines and split them again at the new width (a wide
+    ///    character never gets split across two rows). The cursor's
+    ///    position *within its logical line* is carried across, so it lands
+    ///    on the same character it was on.
+    /// 3. Fill the new screen from the bottom: rows above it go to
+    ///    scrollback, and the cursor's row is always kept on screen.
+    ///
+    /// Returns the cursor's new `(col, row, wrap_pending)`.
+    pub fn reflow(&mut self, new_cols: usize, new_rows: usize, cursor: (usize, usize, bool)) -> (usize, usize, bool) {
+        let new_cols = new_cols.max(1);
+        let new_rows = new_rows.max(1);
+        let (cur_col, cur_row, wrap_pending) = cursor;
+        let cur_row = cur_row.min(self.rows.saturating_sub(1));
+
+        // 1. Gather physical rows (taking ownership — no cloning of a
+        //    possibly 10,000-line scrollback on every window drag).
+        let last_content = (0..self.rows).rev().find(|&r| !row_is_empty(self.row(r))).unwrap_or(0).max(cur_row);
+        let sb_len = self.scrollback.len();
+        let mut physical: Vec<(Vec<Cell>, bool)> = Vec::with_capacity(sb_len + last_content + 1);
+        let sb_cells = std::mem::take(&mut self.scrollback);
+        let sb_wrapped = std::mem::take(&mut self.scrollback_wrapped);
+        physical.extend(sb_cells.into_iter().zip(sb_wrapped));
+        let old_cols = self.cols;
+        let mut cells = std::mem::take(&mut self.cells);
+        for r in 0..=last_content.min(self.rows.saturating_sub(1)) {
+            let row: Vec<Cell> = cells[r * old_cols..(r + 1) * old_cols].iter_mut().map(|c| std::mem::replace(c, Cell::placeholder(Style::default()))).collect();
+            physical.push((row, self.wrapped[r]));
+        }
+        let cursor_phys = sb_len + cur_row;
+
+        // 2. Re-wrap if the width changed.
+        let (rows_out, (cursor_r, cursor_c, pending)) = if new_cols == old_cols {
+            (physical, (cursor_phys, cur_col.min(new_cols - 1), wrap_pending))
+        } else {
+            rewrap(physical, cursor_phys, cur_col + usize::from(wrap_pending), new_cols)
+        };
+
+        // 3. Fit vertically, keeping the cursor's row on screen.
+        let total = rows_out.len();
+        let start = total.saturating_sub(new_rows).min(cursor_r);
+        let dropped_before = self.lines_pushed - sb_len as u64;
+        self.cols = new_cols;
+        self.rows = new_rows;
+        self.cells = vec![Cell::blank(); new_cols * new_rows];
+        self.wrapped = vec![false; new_rows];
+        self.scrollback = VecDeque::new();
+        self.scrollback_wrapped = VecDeque::new();
+        for (i, (mut row, wrapped)) in rows_out.into_iter().enumerate() {
+            row.resize(new_cols, Cell::blank());
+            row.truncate(new_cols);
+            if i < start {
+                self.scrollback.push_back(row);
+                self.scrollback_wrapped.push_back(wrapped);
+            } else if i - start < new_rows {
+                let r = i - start;
+                self.cells[r * new_cols..(r + 1) * new_cols].clone_from_slice(&row);
+                self.wrapped[r] = wrapped;
+            }
+        }
+        while self.scrollback.len() > self.scrollback_limit {
+            self.scrollback.pop_front();
+            self.scrollback_wrapped.pop_front();
+        }
+        self.lines_pushed = dropped_before + self.scrollback.len() as u64;
+        (cursor_c.min(new_cols - 1), cursor_r - start, pending)
+    }
+}
+
+/// A row counts as empty when every cell is a default-styled blank — a
+/// blank with a background colour is still visible content.
+fn row_is_empty(row: &[Cell]) -> bool {
+    row.iter().all(|c| c.is_blank() && c.style == Style::default())
+}
+
+/// Step 2 of [`Grid::reflow`]: join soft-wrapped physical rows into logical
+/// lines and split them again at `new_cols`. `cursor_offset` is the cursor's
+/// column on physical row `cursor_phys` (plus one if a wrap was pending).
+/// Returns the new rows and the cursor's new `(row, col)`.
+#[allow(clippy::type_complexity)]
+fn rewrap(
+    physical: Vec<(Vec<Cell>, bool)>,
+    cursor_phys: usize,
+    cursor_offset: usize,
+    new_cols: usize,
+) -> (Vec<(Vec<Cell>, bool)>, (usize, usize, bool)) {
+    let mut out: Vec<(Vec<Cell>, bool)> = Vec::with_capacity(physical.len());
+    let mut cursor = (0, 0, false);
+    let mut line: Vec<Cell> = Vec::new();
+    let mut line_cursor: Option<usize> = None;
+    let count = physical.len();
+    for (i, (mut row, wrapped)) in physical.into_iter().enumerate() {
+        if i == cursor_phys {
+            line_cursor = Some(line.len() + cursor_offset);
+        }
+        if !wrapped {
+            while row.last().is_some_and(|c| c.is_blank() && c.style == Style::default()) {
+                row.pop();
+            }
+        }
+        line.extend(row);
+        if !wrapped || i + 1 == count {
+            let base = out.len();
+            let (rows, pos) = split_line(std::mem::take(&mut line), new_cols, line_cursor.take());
+            if let Some((r, c, pending)) = pos {
+                cursor = (base + r, c, pending);
+            }
+            out.extend(rows);
+        }
+    }
+    (out, cursor)
+}
+
+/// Split one logical line into rows of at most `cols` columns. Returns the
+/// rows (every one but the last marked wrapped) and, if `cursor` (an offset
+/// into the line's cells) was given, where it ends up: `(row, col,
+/// wrap_pending)`. A cursor just past a row that is exactly full stays on
+/// that row with a wrap pending, as it would after typing the text.
+#[allow(clippy::type_complexity)]
+fn split_line(cells: Vec<Cell>, cols: usize, cursor: Option<usize>) -> (Vec<(Vec<Cell>, bool)>, Option<(usize, usize, bool)>) {
+    let len = cells.len();
+    let mut positions: Vec<(usize, usize)> = Vec::with_capacity(len);
+    let mut rows: Vec<Vec<Cell>> = vec![Vec::with_capacity(cols)];
+    let mut iter = cells.into_iter().peekable();
+    while let Some(cell) = iter.next() {
+        if cell.width == 0 {
+            // A stray placeholder with no wide character before it.
+            let r = rows.len() - 1;
+            positions.push((r, rows[r].len().min(cols - 1)));
+            continue;
+        }
+        let wide = cell.width == 2 && cols >= 2;
+        let w = if wide { 2 } else { 1 };
+        if rows.last().unwrap().len() + w > cols {
+            rows.push(Vec::with_capacity(cols));
+        }
+        let r = rows.len() - 1;
+        let c = rows[r].len();
+        positions.push((r, c));
+        if wide {
+            let style = cell.style;
+            rows[r].push(cell);
+            rows[r].push(Cell::placeholder(style));
+            if iter.peek().is_some_and(|n| n.width == 0) {
+                iter.next();
+                positions.push((r, c + 1));
+            }
+        } else if cell.width == 2 {
+            // One-column window: a wide char can't fit at all.
+            rows[r].push(Cell::blank_with_style(cell.style));
+        } else {
+            rows[r].push(cell);
+        }
+    }
+    let cursor_pos = cursor.map(|off| {
+        if off < positions.len() {
+            let (r, c) = positions[off];
+            (r, c, false)
+        } else {
+            let last = rows.len() - 1;
+            let col = rows[last].len() + (off - positions.len());
+            if col == cols {
+                (last, cols - 1, true)
+            } else {
+                (last + col / cols, col % cols, false)
+            }
+        }
+    });
+    if let Some((r, _, _)) = cursor_pos {
+        while rows.len() <= r {
+            rows.push(Vec::new());
+        }
+    }
+    let n = rows.len();
+    let out = rows.into_iter().enumerate().map(|(i, r)| (r, i + 1 < n)).collect();
+    (out, cursor_pos)
 }

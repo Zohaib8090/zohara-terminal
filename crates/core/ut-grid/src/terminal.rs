@@ -5,6 +5,37 @@ use crate::grid::{Cell, Color, Grid, Style};
 use ut_ansi::{AnsiEvent, AnsiParser, CsiEvent};
 use unicode_width::UnicodeWidthChar;
 
+/// Characters that count as part of a word for double-click selection:
+/// letters and digits plus the punctuation that shows up inside paths,
+/// URLs and flags, so a double click grabs `/usr/lib/foo.so` or
+/// `https://example.com/a?b=c` in one go.
+fn is_word_char(text: &str) -> bool {
+    text.chars().next().is_some_and(|c| c.is_alphanumeric() || "_-./~:@%+=?&#".contains(c))
+}
+
+/// Walk from `col` to the start (or end) of the word under it.
+fn word_edge(cells: &[Cell], col: usize, forward: bool) -> usize {
+    if cells.is_empty() {
+        return col;
+    }
+    let col = col.min(cells.len() - 1);
+    let in_word = |i: usize| cells[i].width == 0 || is_word_char(&cells[i].text);
+    if !in_word(col) {
+        return col;
+    }
+    let mut i = col;
+    if forward {
+        while i + 1 < cells.len() && in_word(i + 1) {
+            i += 1;
+        }
+    } else {
+        while i > 0 && in_word(i - 1) {
+            i -= 1;
+        }
+    }
+    i
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CursorShape {
     #[default]
@@ -52,6 +83,51 @@ pub struct Terminal {
     pub reported_cwd: Option<String>,
     pub bell_count: u64,
     pub synchronized_output: bool,
+    /// DECSET 1006: report mouse events in SGR form (`CSI < b;x;y M/m`)
+    /// instead of the old single-byte form, which can't describe columns
+    /// past 223 — any wide window needs this.
+    pub mouse_sgr: bool,
+    /// How many lines the view is scrolled back into history (0 = live
+    /// bottom). Kept pinned to the same text while output arrives — see
+    /// [`Terminal::feed`].
+    view_offset: usize,
+    selection: Option<Selection>,
+    /// Clipboard writes programs asked for with OSC 52, oldest first.
+    /// Nothing is applied here — the app decides (it's off unless the user
+    /// turns it on). Clipboard *reads* (`OSC 52 ; c ; ?`) are never queued
+    /// or answered: letting any program, possibly on a remote machine over
+    /// SSH, read the clipboard would leak whatever the user last copied.
+    clipboard_requests: Vec<String>,
+}
+
+/// What a selection snaps to while it's dragged out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SelectionKind {
+    /// Character by character (single click + drag).
+    #[default]
+    Simple,
+    /// Whole words (double click).
+    Word,
+    /// Whole lines (triple click).
+    Line,
+}
+
+/// A selected range of text. Points are `(absolute line, column)` — see
+/// `Grid::first_line_number` — so the selection stays on the same text
+/// when output scrolls the screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Selection {
+    pub anchor: (u64, usize),
+    pub head: (u64, usize),
+    pub kind: SelectionKind,
+}
+
+impl Selection {
+    /// `(start, end)` in reading order, both inclusive, widened to word or
+    /// line edges for those kinds (needs the grid to find word edges).
+    fn ordered(&self) -> ((u64, usize), (u64, usize)) {
+        if self.anchor <= self.head { (self.anchor, self.head) } else { (self.head, self.anchor) }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -93,14 +169,26 @@ impl Terminal {
             reported_cwd: None,
             bell_count: 0,
             synchronized_output: false,
+            mouse_sgr: false,
+            view_offset: 0,
+            selection: None,
+            clipboard_requests: Vec::new(),
         }
     }
 
     /// Parse `bytes` (e.g. freshly read from a PTY) and apply the resulting events.
     pub fn feed(&mut self, bytes: &[u8]) {
+        let pushed_before = self.primary.lines_pushed();
         let events = self.parser.feed(bytes);
         for event in &events {
             self.apply(event);
+        }
+        // Scrolled back? Then lines that scrolled into history underneath
+        // the view move it further from the bottom, so the text the user is
+        // reading stays put instead of sliding away.
+        if self.view_offset > 0 {
+            let pushed = (self.primary.lines_pushed() - pushed_before) as usize;
+            self.view_offset = (self.view_offset + pushed).min(self.primary.total_scrollback_lines());
         }
     }
 
@@ -141,6 +229,145 @@ impl Terminal {
         self.using_alternate
     }
 
+    // ---- Scrolled-back view -------------------------------------------
+    //
+    // The *view* is what a front end draws: normally the live screen, but
+    // after the user scrolls back it starts `view_offset` lines up in
+    // history. View row `r` is absolute line `view_line_number(r)`.
+
+    /// How many lines the view is scrolled back (0 = showing the live screen).
+    pub fn view_offset(&self) -> usize {
+        self.view_offset
+    }
+
+    /// Lines of history the view can scroll back through. The alternate
+    /// screen (vim, less, htop) has none — those programs own the screen.
+    pub fn scrollback_len(&self) -> usize {
+        if self.using_alternate { 0 } else { self.primary.total_scrollback_lines() }
+    }
+
+    /// Scroll the view: positive `lines` moves back into history, negative
+    /// moves toward the live screen. Clamped to what exists.
+    pub fn scroll_view(&mut self, lines: isize) {
+        let max = self.scrollback_len() as isize;
+        self.view_offset = (self.view_offset as isize + lines).clamp(0, max) as usize;
+    }
+
+    /// Jump back to the live screen (e.g. when the user types).
+    pub fn scroll_view_to_bottom(&mut self) {
+        self.view_offset = 0;
+    }
+
+    /// Absolute line number of view row `view_row`.
+    pub fn view_line_number(&self, view_row: usize) -> u64 {
+        self.grid().lines_pushed() + view_row as u64 - self.view_offset as u64
+    }
+
+    /// The cells of view row `view_row` (scrollback or screen). Rows may be
+    /// shorter than the current width; callers pad.
+    pub fn view_row(&self, view_row: usize) -> &[Cell] {
+        self.grid().line(self.view_line_number(view_row)).map(|(cells, _)| cells).unwrap_or(&[])
+    }
+
+    /// Where the cursor sits in the view, or `None` while it's scrolled
+    /// out of sight.
+    pub fn view_cursor(&self) -> Option<(usize, usize)> {
+        let row = self.cursor_row + self.view_offset;
+        (row < self.rows()).then_some((self.cursor_col, row))
+    }
+
+    // ---- Selection ------------------------------------------------------
+
+    /// Start a new selection at view cell `(view_row, col)`.
+    pub fn start_selection(&mut self, view_row: usize, col: usize, kind: SelectionKind) {
+        let point = (self.view_line_number(view_row), col);
+        self.selection = Some(Selection { anchor: point, head: point, kind });
+    }
+
+    /// Move the selection's free end to view cell `(view_row, col)`.
+    pub fn extend_selection(&mut self, view_row: usize, col: usize) {
+        let point = (self.view_line_number(view_row), col);
+        if let Some(sel) = self.selection.as_mut() {
+            sel.head = point;
+        }
+    }
+
+    pub fn clear_selection(&mut self) {
+        self.selection = None;
+    }
+
+    pub fn selection(&self) -> Option<Selection> {
+        self.selection
+    }
+
+    /// The selection's first and last cells, inclusive, in reading order,
+    /// snapped out to word or line edges for those kinds.
+    fn selection_bounds(&self) -> Option<((u64, usize), (u64, usize))> {
+        let sel = self.selection?;
+        let (mut start, mut end) = sel.ordered();
+        match sel.kind {
+            SelectionKind::Simple => {}
+            SelectionKind::Line => {
+                start.1 = 0;
+                end.1 = usize::MAX;
+            }
+            SelectionKind::Word => {
+                if let Some((cells, _)) = self.grid().line(start.0) {
+                    start.1 = word_edge(cells, start.1, false);
+                }
+                if let Some((cells, _)) = self.grid().line(end.0) {
+                    end.1 = word_edge(cells, end.1, true);
+                }
+            }
+        }
+        Some((start, end))
+    }
+
+    /// Is view cell `(view_row, col)` inside the selection?
+    pub fn is_selected(&self, view_row: usize, col: usize) -> bool {
+        let Some((start, end)) = self.selection_bounds() else { return false };
+        let point = (self.view_line_number(view_row), col);
+        start <= point && point <= end
+    }
+
+    /// The selected text. Soft-wrapped rows are joined without a line
+    /// break (copying a long wrapped command gives back one line); real
+    /// line ends become `\n`, with trailing spaces trimmed.
+    pub fn selection_text(&self) -> Option<String> {
+        let (start, end) = self.selection_bounds()?;
+        let mut out = String::new();
+        for line in start.0..=end.0 {
+            let Some((cells, wrapped)) = self.grid().line(line) else { continue };
+            let from = if line == start.0 { start.1 } else { 0 };
+            let to = if line == end.0 { end.1.min(cells.len().saturating_sub(1)) } else { cells.len().saturating_sub(1) };
+            let mut text = String::new();
+            if from < cells.len() {
+                for cell in &cells[from..=to] {
+                    if cell.width != 0 {
+                        text.push_str(&cell.text);
+                    }
+                }
+            }
+            let continues = wrapped && line != end.0;
+            if continues {
+                out.push_str(&text);
+            } else {
+                out.push_str(text.trim_end_matches(' '));
+                if line != end.0 {
+                    out.push('\n');
+                }
+            }
+        }
+        Some(out)
+    }
+
+    // ---- OSC 52 -----------------------------------------------------------
+
+    /// Take the clipboard writes programs have asked for since last time.
+    pub fn take_clipboard_requests(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.clipboard_requests)
+    }
+
     /// Render the visible screen as plain text lines (no styling), useful
     /// for tests and simple debugging/snapshotting.
     pub fn plain_text(&self) -> Vec<String> {
@@ -159,14 +386,39 @@ impl Terminal {
             .collect()
     }
 
+    /// Resize both screens. The primary screen re-wraps its text to the
+    /// new width (see `Grid::reflow`) and keeps the cursor's line on
+    /// screen; the alternate screen is just cut or padded, because the
+    /// full-screen program using it redraws itself when told the new size.
     pub fn resize(&mut self, cols: usize, rows: usize) {
-        self.primary.resize(cols, rows, Style::default());
-        self.alternate.resize(cols, rows, Style::default());
-        self.cursor_col = self.cursor_col.min(cols.saturating_sub(1));
-        self.cursor_row = self.cursor_row.min(rows.saturating_sub(1));
+        let (cols, rows) = (cols.max(1), rows.max(1));
+        if cols == self.cols() && rows == self.rows() {
+            return;
+        }
+        if self.using_alternate {
+            // The primary screen's cursor is the one saved on entering the
+            // alternate screen (DECSET 1049); move it along with the text.
+            let saved = self.saved_cursor.map(|sc| (sc.col, sc.row, false)).unwrap_or((0, 0, false));
+            let (c, r, _) = self.primary.reflow(cols, rows, saved);
+            if let Some(sc) = self.saved_cursor.as_mut() {
+                sc.col = c;
+                sc.row = r;
+            }
+            self.alternate.resize(cols, rows, Style::default());
+            self.cursor_col = self.cursor_col.min(cols - 1);
+            self.cursor_row = self.cursor_row.min(rows - 1);
+            self.wrap_pending = false;
+        } else {
+            let (c, r, pending) = self.primary.reflow(cols, rows, (self.cursor_col, self.cursor_row, self.wrap_pending));
+            self.cursor_col = c;
+            self.cursor_row = r;
+            self.wrap_pending = pending;
+            self.alternate.resize(cols, rows, Style::default());
+        }
+        self.view_offset = 0;
+        self.selection = None;
         self.scroll_top = 0;
         self.scroll_bottom = rows.saturating_sub(1);
-        self.wrap_pending = false;
     }
 
     fn effective_top(&self) -> usize {
@@ -215,6 +467,8 @@ impl Terminal {
 
         if self.wrap_pending {
             if self.autowrap {
+                let row = self.cursor_row;
+                self.grid_mut().set_wrapped(row, true);
                 self.cursor_col = 0;
                 self.newline();
             }
@@ -223,6 +477,8 @@ impl Terminal {
 
         if self.cursor_col + (width as usize) > cols {
             if self.autowrap {
+                let row = self.cursor_row;
+                self.grid_mut().set_wrapped(row, true);
                 self.cursor_col = 0;
                 self.newline();
             } else {
@@ -291,7 +547,8 @@ impl Terminal {
                     self.grid_mut().clear_row(r, style);
                 }
                 if mode == 3 {
-                    self.grid_mut().scrollback.clear();
+                    self.grid_mut().clear_scrollback();
+                    self.view_offset = 0;
                 }
             }
             _ => {}
@@ -386,6 +643,7 @@ impl Terminal {
                     1002 => self.mouse_reporting = if enable { MouseMode::ButtonEvent } else { MouseMode::Off },
                     1003 => self.mouse_reporting = if enable { MouseMode::AnyEvent } else { MouseMode::Off },
                     9 => self.mouse_reporting = if enable { MouseMode::X10 } else { MouseMode::Off },
+                    1006 => self.mouse_sgr = enable,
                     1049 | 47 | 1047 => self.set_alternate_screen(enable, code == 1049),
                     2004 => self.bracketed_paste = enable,
                     2026 => self.synchronized_output = enable,
@@ -398,6 +656,10 @@ impl Terminal {
     }
 
     fn set_alternate_screen(&mut self, enable: bool, save_cursor: bool) {
+        if enable != self.using_alternate {
+            self.selection = None;
+            self.view_offset = 0;
+        }
         if enable && !self.using_alternate {
             if save_cursor {
                 self.saved_cursor = Some(SavedCursor { col: self.cursor_col, row: self.cursor_row, style: self.style });
@@ -464,6 +726,19 @@ impl Terminal {
             }
             Some("8") => {
                 // OSC 8 hyperlink: recognized and ignored (no link-span tracking on cells yet).
+            }
+            Some("52") => {
+                // OSC 52 ; <targets> ; <base64>. "?" is a read request:
+                // deliberately ignored (see `clipboard_requests`).
+                if let Some(data) = osc.field(1) {
+                    if data != "?" {
+                        if let Some(bytes) = crate::base64::decode(data.trim()) {
+                            if self.clipboard_requests.len() < 16 {
+                                self.clipboard_requests.push(String::from_utf8_lossy(&bytes).into_owned());
+                            }
+                        }
+                    }
+                }
             }
             _ => {}
         }
@@ -819,5 +1094,162 @@ mod tests {
         }
         assert_eq!(s.plain_text()[0], "hi!");
         assert!(s.grid().get(2, 0).style.bold);
+    }
+
+    // ---- Re-wrap on resize ------------------------------------------------
+
+    fn view_text(t: &Terminal, row: usize) -> String {
+        t.view_row(row).iter().filter(|c| c.width != 0).map(|c| c.text.as_str()).collect::<String>().trim_end().to_string()
+    }
+
+    #[test]
+    fn soft_wrapped_line_rejoins_when_widened() {
+        let mut s = Terminal::new(5, 3);
+        s.feed(b"abcdefgh");
+        assert!(s.grid().is_wrapped(0));
+        s.resize(10, 3);
+        assert_eq!(s.plain_text()[0], "abcdefgh");
+        assert_eq!(s.plain_text()[1], "");
+        assert_eq!((s.cursor_col, s.cursor_row), (8, 0));
+    }
+
+    #[test]
+    fn long_line_rewraps_when_narrowed() {
+        let mut s = Terminal::new(10, 3);
+        s.feed(b"abcdefgh");
+        s.resize(4, 3);
+        assert_eq!(s.plain_text()[0], "abcd");
+        assert_eq!(s.plain_text()[1], "efgh");
+        // Cursor followed the text: it sat after 'h'.
+        assert_eq!((s.cursor_col, s.cursor_row, s.wrap_pending), (3, 1, true));
+        // Typing continues where it was.
+        s.feed(b"\r\nZ");
+        assert_eq!(s.plain_text()[2], "Z");
+    }
+
+    #[test]
+    fn hard_line_breaks_are_kept() {
+        let mut s = Terminal::new(10, 4);
+        s.feed(b"ab\r\ncd\r\n");
+        s.resize(3, 4);
+        assert_eq!(s.plain_text()[0], "ab");
+        assert_eq!(s.plain_text()[1], "cd");
+        s.resize(20, 4);
+        assert_eq!(s.plain_text()[0], "ab");
+        assert_eq!(s.plain_text()[1], "cd");
+    }
+
+    #[test]
+    fn narrowing_never_splits_a_wide_char() {
+        let mut s = Terminal::new(10, 3);
+        s.feed("ab界c".as_bytes()); // 界 takes columns 2-3
+        s.resize(3, 3);
+        assert_eq!(s.plain_text()[0], "ab");
+        assert_eq!(s.plain_text()[1], "界c");
+    }
+
+    #[test]
+    fn shrinking_height_moves_top_lines_into_scrollback() {
+        let mut s = Terminal::new(10, 4);
+        s.feed(b"one\r\ntwo\r\nthree\r\nfour");
+        s.resize(10, 2);
+        assert_eq!(s.plain_text()[0], "three");
+        assert_eq!(s.plain_text()[1], "four");
+        assert_eq!(s.grid().total_scrollback_lines(), 2);
+        // Growing again shows them back.
+        s.resize(10, 4);
+        assert_eq!(s.plain_text()[0], "one");
+        assert_eq!(s.plain_text()[3], "four");
+    }
+
+    #[test]
+    fn alternate_screen_resize_reflows_the_primary_underneath() {
+        let mut s = Terminal::new(5, 3);
+        s.feed(b"abcdefg");
+        s.feed(b"\x1b[?1049h");
+        s.resize(10, 3);
+        s.feed(b"\x1b[?1049l");
+        assert_eq!(s.plain_text()[0], "abcdefg");
+    }
+
+    // ---- Scrolled-back view -------------------------------------------------
+
+    #[test]
+    fn view_scrolls_into_history_and_stays_pinned() {
+        let mut s = Terminal::new(10, 2);
+        s.feed(b"l1\r\nl2\r\nl3\r\nl4");
+        assert_eq!(s.scrollback_len(), 2);
+        s.scroll_view(1);
+        assert_eq!(view_text(&s, 0), "l2");
+        assert_eq!(view_text(&s, 1), "l3");
+        assert_eq!(s.view_cursor(), None);
+        // New output arrives; the view keeps showing the same lines.
+        s.feed(b"\r\nl5");
+        assert_eq!(view_text(&s, 0), "l2");
+        s.scroll_view(100);
+        assert_eq!(view_text(&s, 0), "l1");
+        s.scroll_view_to_bottom();
+        assert_eq!(view_text(&s, 1), "l5");
+    }
+
+    #[test]
+    fn alternate_screen_has_no_view_history() {
+        let mut s = Terminal::new(10, 2);
+        s.feed(b"l1\r\nl2\r\nl3\x1b[?1049h");
+        s.scroll_view(5);
+        assert_eq!(s.view_offset(), 0);
+    }
+
+    // ---- Selection ----------------------------------------------------------
+
+    #[test]
+    fn selection_joins_soft_wraps_and_breaks_hard_lines() {
+        let mut s = Terminal::new(4, 4);
+        s.feed(b"abcdefg\r\nxy  ");
+        s.start_selection(0, 1, SelectionKind::Simple);
+        s.extend_selection(2, 3);
+        assert_eq!(s.selection_text().unwrap(), "bcdefg\nxy");
+        assert!(s.is_selected(1, 0));
+        assert!(!s.is_selected(0, 0));
+    }
+
+    #[test]
+    fn word_and_line_selection() {
+        let mut s = Terminal::new(30, 2);
+        s.feed(b"ls /usr/lib/foo.so now");
+        s.start_selection(0, 6, SelectionKind::Word);
+        assert_eq!(s.selection_text().unwrap(), "/usr/lib/foo.so");
+        s.start_selection(0, 6, SelectionKind::Line);
+        assert_eq!(s.selection_text().unwrap(), "ls /usr/lib/foo.so now");
+    }
+
+    #[test]
+    fn selection_survives_scrolling_output() {
+        let mut s = Terminal::new(10, 2);
+        s.feed(b"keep\r\nx");
+        s.start_selection(0, 0, SelectionKind::Line);
+        s.feed(b"\r\ny\r\nz");
+        assert_eq!(s.selection_text().unwrap(), "keep");
+    }
+
+    // ---- Mouse SGR and OSC 52 ---------------------------------------------
+
+    #[test]
+    fn sgr_mouse_mode_toggles() {
+        let mut s = Terminal::new(10, 2);
+        s.feed(b"\x1b[?1006h");
+        assert!(s.mouse_sgr);
+        s.feed(b"\x1b[?1006l");
+        assert!(!s.mouse_sgr);
+    }
+
+    #[test]
+    fn osc52_queues_writes_and_ignores_reads() {
+        let mut s = Terminal::new(10, 2);
+        let payload = crate::base64::encode("héllo".as_bytes());
+        s.feed(format!("\x1b]52;c;{payload}\x07").as_bytes());
+        s.feed(b"\x1b]52;c;?\x07");
+        assert_eq!(s.take_clipboard_requests(), vec!["héllo".to_string()]);
+        assert!(s.take_clipboard_requests().is_empty());
     }
 }

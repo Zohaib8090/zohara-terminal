@@ -10,8 +10,9 @@
 //! by calling [`Terminal::apply`] directly with events from elsewhere —
 //! e.g. a recorded session, or a fuzzer).
 
+pub mod base64;
 mod grid;
 mod terminal;
 
 pub use grid::{Cell, Color, Grid, Style};
-pub use terminal::{CursorShape, MouseMode, Terminal};
+pub use terminal::{CursorShape, MouseMode, Selection, SelectionKind, Terminal};
