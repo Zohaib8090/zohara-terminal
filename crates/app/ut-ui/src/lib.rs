@@ -144,12 +144,89 @@ impl Layout {
         }
     }
 
+    /// Every border between two neighbouring children of a split, so a
+    /// front end can let the user drag it. `bounds` is the same container
+    /// rectangle passed to [`Layout::rects`].
+    pub fn dividers(&self, bounds: Rect) -> Vec<Divider> {
+        let mut out = Vec::new();
+        self.collect_dividers(bounds, &mut Vec::new(), &mut out);
+        out
+    }
+
+    fn collect_dividers(&self, bounds: Rect, path: &mut Vec<usize>, out: &mut Vec<Divider>) {
+        let Layout::Split { direction, children } = self else { return };
+        let mut offset = 0.0;
+        for (i, (child, ratio)) in children.iter().enumerate() {
+            let child_bounds = match direction {
+                Direction::Horizontal => Rect { x: bounds.x + offset * bounds.w, y: bounds.y, w: ratio * bounds.w, h: bounds.h },
+                Direction::Vertical => Rect { x: bounds.x, y: bounds.y + offset * bounds.h, w: bounds.w, h: ratio * bounds.h },
+            };
+            offset += ratio;
+            path.push(i);
+            child.collect_dividers(child_bounds, path, out);
+            path.pop();
+            if i + 1 < children.len() {
+                let at = match direction {
+                    Direction::Horizontal => bounds.x + offset * bounds.w,
+                    Direction::Vertical => bounds.y + offset * bounds.h,
+                };
+                out.push(Divider { path: path.clone(), index: i, direction: *direction, at, container: bounds });
+            }
+        }
+    }
+
+    /// Move a divider (from [`Layout::dividers`]) so it sits at `at` (an x
+    /// coordinate for a side-by-side split, a y for a stacked one). Only the
+    /// two children it separates change size; each keeps at least 5% of
+    /// the split. Returns false if the divider no longer exists.
+    pub fn move_divider(&mut self, divider: &Divider, at: f32) -> bool {
+        let mut node = self;
+        for &i in &divider.path {
+            match node {
+                Layout::Split { children, .. } if i < children.len() => node = &mut children[i].0,
+                _ => return false,
+            }
+        }
+        let Layout::Split { direction, children } = node else { return false };
+        if *direction != divider.direction || divider.index + 1 >= children.len() {
+            return false;
+        }
+        let (start, size) = match direction {
+            Direction::Horizontal => (divider.container.x, divider.container.w),
+            Direction::Vertical => (divider.container.y, divider.container.h),
+        };
+        if size <= 0.0 {
+            return false;
+        }
+        let before: f32 = children[..divider.index].iter().map(|(_, r)| r).sum();
+        let pair = children[divider.index].1 + children[divider.index + 1].1;
+        let min = 0.05_f32.min(pair / 2.0);
+        let first = ((at - start) / size - before).clamp(min, pair - min);
+        children[divider.index].1 = first;
+        children[divider.index + 1].1 = pair - first;
+        true
+    }
+
     pub fn leaves(&self) -> Vec<PaneId> {
         match self {
             Layout::Leaf(id) => vec![*id],
             Layout::Split { children, .. } => children.iter().flat_map(|(c, _)| c.leaves()).collect(),
         }
     }
+}
+
+/// A draggable border between two children of a split.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Divider {
+    /// Child indices from the root down to the split this divider is in.
+    pub path: Vec<usize>,
+    /// The divider sits between child `index` and child `index + 1`.
+    pub index: usize,
+    pub direction: Direction,
+    /// Where it is: an x for a side-by-side split, a y for a stacked one.
+    pub at: f32,
+    /// The rectangle of the split it belongs to.
+    pub container: Rect,
 }
 
 /// A layout plus optional "zoomed" state: while zoomed, [`effective_layout`]
@@ -300,5 +377,32 @@ mod tests {
         let mut state = LayoutState::new(layout);
         assert!(!state.zoom(99));
         assert!(state.zoomed.is_none());
+    }
+
+    #[test]
+    fn dividers_can_be_dragged() {
+        let mut layout = Layout::leaf(1);
+        layout.split(1, 2, Direction::Horizontal);
+        let bounds = Rect { x: 0.0, y: 0.0, w: 100.0, h: 50.0 };
+        let dividers = layout.dividers(bounds);
+        assert_eq!(dividers.len(), 1);
+        assert!((dividers[0].at - 50.0).abs() < 0.01);
+        assert!(layout.move_divider(&dividers[0], 30.0));
+        let rects = layout.rects(bounds);
+        assert!((rects[0].1.w - 30.0).abs() < 0.01);
+        assert!((rects[1].1.w - 70.0).abs() < 0.01);
+        // Can't be dragged past the edge.
+        assert!(layout.move_divider(&dividers[0], -10.0));
+        assert!(layout.rects(bounds)[0].1.w >= 4.9);
+    }
+
+    #[test]
+    fn nested_dividers_are_found() {
+        let mut layout = Layout::leaf(1);
+        layout.split(1, 2, Direction::Horizontal);
+        layout.split(2, 3, Direction::Vertical);
+        let dividers = layout.dividers(Rect { x: 0.0, y: 0.0, w: 100.0, h: 50.0 });
+        assert_eq!(dividers.len(), 2);
+        assert!(dividers.iter().any(|d| d.direction == Direction::Vertical && (d.at - 25.0).abs() < 0.01));
     }
 }

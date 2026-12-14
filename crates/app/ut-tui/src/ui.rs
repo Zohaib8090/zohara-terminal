@@ -4,49 +4,149 @@
 //! `&mut Frame` so it can be exercised against `ratatui::backend::TestBackend`
 //! in tests, with no real terminal involved.
 
-use crate::render::{grid_to_text, pane_border_style};
+use crate::render::{pane_border_style, terminal_to_text};
 use crate::{App, PromptState};
 use ratatui::layout::Rect as RRect;
 use ratatui::style::{Color, Modifier, Style};
-use ratatui::text::{Line, Text};
-use ratatui::widgets::{Block, Borders, Paragraph};
+use ratatui::text::{Line, Span, Text};
+use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use ratatui::Frame;
 use ut_ui::Rect as URect;
 
+/// Where each visible pane goes inside `area`: `(pane id, outer rect
+/// including its border, inner rect its text fills)`. The bottom row of
+/// `area` is kept for the status line. Shared by [`draw`] and
+/// [`fit_panes`], so the size a pane's shell is told always matches the
+/// space it is drawn in.
+pub fn pane_areas(app: &App, area: RRect) -> Vec<(u64, RRect, RRect)> {
+    let panes_area = panes_area(area);
+    let bounds = URect { x: 0.0, y: 0.0, w: panes_area.width as f32, h: panes_area.height as f32 };
+    app.layout
+        .effective_layout()
+        .rects(bounds)
+        .into_iter()
+        .map(|(id, rect)| {
+            let outer = to_ratatui_rect(rect, panes_area);
+            let inner = Block::default().borders(Borders::ALL).inner(outer);
+            (id, outer, inner)
+        })
+        .collect()
+}
+
+/// The part of the screen panes live in: everything but the status line.
+pub fn panes_area(area: RRect) -> RRect {
+    RRect { height: area.height.saturating_sub(1), ..area }
+}
+
+/// Tell every visible pane its real size (its shell gets SIGWINCH and the
+/// text re-wraps). Call before each [`draw`] — cheap when nothing changed,
+/// since a pane is only touched if its size differs.
+pub fn fit_panes(app: &mut App, area: RRect) {
+    for (id, _, inner) in pane_areas(app, area) {
+        let (cols, rows) = (inner.width.max(1), inner.height.max(1));
+        if let Some(pane) = app.tab.panes_mut().iter_mut().find(|p| p.id == id) {
+            if pane.terminal.cols() != cols as usize || pane.terminal.rows() != rows as usize {
+                let _ = pane.resize(cols, rows);
+            }
+        }
+    }
+}
+
 pub fn draw(frame: &mut Frame, app: &App) {
     let area = frame.area();
-    let effective = app.layout.effective_layout();
     let active_id = app.tab.active_pane().map(|p| p.id);
+    let prompting = app.prompt.is_prompting();
 
-    let bounds = URect { x: 0.0, y: 0.0, w: area.width as f32, h: area.height.saturating_sub(if matches!(app.prompt, PromptState::Confirming { .. } | PromptState::ConfirmingUnknown) { 4 } else { 0 }) as f32 };
-
-    for (pane_id, rect) in effective.rects(bounds) {
+    for (pane_id, rrect, inner) in pane_areas(app, area) {
         let Some(terminal) = app.grid_for(pane_id) else { continue };
-        let rrect = to_ratatui_rect(rect, area);
         let focused = Some(pane_id) == active_id;
-        let block = Block::default().borders(Borders::ALL).border_style(pane_border_style(focused)).title(format!(" pane {pane_id} "));
-        let inner = block.inner(rrect);
+        let mut title = format!(" {} ", pane_title(app, pane_id));
+        if terminal.view_offset() > 0 {
+            title.push_str(&format!("[↑ {} of {}] ", terminal.view_offset(), terminal.scrollback_len()));
+        }
+        let block = Block::default().borders(Borders::ALL).border_style(pane_border_style(focused)).title(title);
         frame.render_widget(block, rrect);
-        let text = grid_to_text(terminal.grid());
-        frame.render_widget(Paragraph::new(text), inner);
+        frame.render_widget(Paragraph::new(terminal_to_text(terminal)), inner);
+        if focused && !prompting && terminal.cursor_visible {
+            if let Some((col, row)) = terminal.view_cursor() {
+                if (col as u16) < inner.width && (row as u16) < inner.height {
+                    frame.set_cursor_position((inner.x + col as u16, inner.y + row as u16));
+                }
+            }
+        }
     }
 
-    if let PromptState::Confirming { report_summary, .. } = &app.prompt {
-        let prompt_area = RRect { x: 0, y: area.height.saturating_sub(4), width: area.width, height: 4 };
-        let mut lines: Vec<Line> = vec![Line::styled("Destructive command — send anyway? (y/n)", Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD))];
-        for s in report_summary {
-            lines.push(Line::raw(s.clone()));
+    draw_status_line(frame, app, area);
+
+    // Confirmation prompts are drawn *over* the bottom of the panes rather
+    // than taking space from them, so asking a question never resizes (and
+    // re-wraps) the shells underneath.
+    let prompt_lines: Option<Vec<Line>> = match &app.prompt {
+        PromptState::Confirming { report_summary, .. } => {
+            let mut lines = vec![Line::styled("Destructive command — send anyway? (y/n)", warn_style())];
+            lines.extend(report_summary.iter().map(|s| Line::raw(s.clone())));
+            Some(lines)
         }
-        let block = Block::default().borders(Borders::ALL).title(" confirm ");
-        frame.render_widget(Paragraph::new(Text::from(lines)).block(block), prompt_area);
-    } else if app.prompt == PromptState::ConfirmingUnknown {
-        let prompt_area = RRect { x: 0, y: area.height.saturating_sub(4), width: area.width, height: 4 };
-        let lines: Vec<Line> = vec![
-            Line::styled("Line edited in the shell (history/completion/search) — contents unknown.", Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)),
+        PromptState::ConfirmingUnknown => Some(vec![
+            Line::styled("Line edited in the shell (history/completion/search) — contents unknown.", warn_style()),
             Line::raw("y = send Enter anyway, n = erase the line (Ctrl+U) and start over"),
-        ];
+        ]),
+        PromptState::ConfirmingPaste { report_summary, .. } => {
+            let mut lines = vec![Line::styled("Paste this into the shell? (y/n)", warn_style())];
+            lines.extend(report_summary.iter().map(|s| Line::raw(s.clone())));
+            Some(lines)
+        }
+        PromptState::Normal => None,
+    };
+    if let Some(lines) = prompt_lines {
+        let height = (lines.len() as u16 + 2).min(area.height.saturating_sub(1)).max(3);
+        let prompt_area = RRect { x: 0, y: panes_area(area).bottom().saturating_sub(height), width: area.width, height };
         let block = Block::default().borders(Borders::ALL).title(" confirm ");
+        frame.render_widget(Clear, prompt_area);
         frame.render_widget(Paragraph::new(Text::from(lines)).block(block), prompt_area);
+    }
+}
+
+fn warn_style() -> Style {
+    Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)
+}
+
+/// A pane's label: the window title its program set, if any.
+fn pane_title(app: &App, pane_id: u64) -> String {
+    match app.grid_for(pane_id) {
+        Some(t) if !t.title.is_empty() => t.title.clone(),
+        _ => format!("pane {pane_id}"),
+    }
+}
+
+/// The bottom line: every tab (the active one highlighted), then a hint.
+fn draw_status_line(frame: &mut Frame, app: &App, area: RRect) {
+    if area.height == 0 {
+        return;
+    }
+    let mut spans: Vec<Span> = Vec::new();
+    for (i, (title, active)) in app.tab_titles().into_iter().enumerate() {
+        let label = format!(" {}:{} ", i + 1, truncate(&title, 20));
+        let style = if active {
+            Style::default().fg(Color::Black).bg(Color::Cyan).add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(Color::Gray)
+        };
+        spans.push(Span::styled(label, style));
+        spans.push(Span::raw(" "));
+    }
+    spans.push(Span::styled(" Ctrl+B: c new tab · n/p switch · \" split · - split · x close", Style::default().fg(Color::DarkGray)));
+    let line_area = RRect { x: area.x, y: area.bottom() - 1, width: area.width, height: 1 };
+    frame.render_widget(Paragraph::new(Line::from(spans)), line_area);
+}
+
+fn truncate(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        s.to_string()
+    } else {
+        let mut out: String = s.chars().take(max.saturating_sub(1)).collect();
+        out.push('…');
+        out
     }
 }
 

@@ -179,6 +179,85 @@ pub fn bracket_paste(text: &str, enabled: bool) -> Vec<u8> {
     out
 }
 
+/// Which mouse button a report is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MouseButton {
+    Left,
+    Middle,
+    Right,
+    WheelUp,
+    WheelDown,
+    /// Motion with no button held (any-event tracking, mode 1003).
+    None,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MouseAction {
+    Press,
+    Release,
+    /// Movement; `button` is the one held, or [`MouseButton::None`].
+    Motion,
+}
+
+/// Encode a mouse report for a program that turned mouse reporting on
+/// (modes 9/1000/1002/1003). `col`/`row` are 0-based cells. With `sgr`
+/// (mode 1006) the modern `CSI < b ; x ; y M/m` form is used, which has no
+/// size limit and says which button was released; otherwise the classic
+/// `CSI M b x y` form, which can't describe a cell past column/row 223 —
+/// for those `None` is returned and the event is simply not reported.
+pub fn encode_mouse(button: MouseButton, action: MouseAction, col: usize, row: usize, mods: Modifiers, sgr: bool) -> Option<Vec<u8>> {
+    let mut code: u32 = match button {
+        MouseButton::Left => 0,
+        MouseButton::Middle => 1,
+        MouseButton::Right => 2,
+        MouseButton::None => 3,
+        MouseButton::WheelUp => 64,
+        MouseButton::WheelDown => 65,
+    };
+    if action == MouseAction::Motion {
+        code += 32;
+    }
+    if mods.shift {
+        code += 4;
+    }
+    if mods.alt {
+        code += 8;
+    }
+    if mods.ctrl {
+        code += 16;
+    }
+    if sgr {
+        let end = if action == MouseAction::Release { 'm' } else { 'M' };
+        return Some(format!("\x1b[<{code};{};{}{end}", col + 1, row + 1).into_bytes());
+    }
+    if action == MouseAction::Release {
+        // The classic encoding can't say which button went up.
+        code = (code & !3) | 3;
+    }
+    let (x, y) = (col + 1 + 32, row + 1 + 32);
+    if x > 255 || y > 255 {
+        return None;
+    }
+    Some(vec![0x1b, b'[', b'M', (code + 32) as u8, x as u8, y as u8])
+}
+
+/// Strip what a paste must never carry into the shell: ESC (so pasted text
+/// can't end bracketed-paste mode early with its own `ESC [201~` and have
+/// the rest run as typed input, or smuggle any other escape sequence) and
+/// the other C0 control characters except tab and line breaks. Line breaks
+/// become CR, which is what a terminal sends for Enter.
+pub fn sanitize_paste(text: &str) -> String {
+    let text = text.replace("\r\n", "\r");
+    text.chars()
+        .filter_map(|c| match c {
+            '\n' => Some('\r'),
+            '\t' | '\r' => Some(c),
+            c if (c as u32) < 0x20 || c == '\u{7f}' => None,
+            c => Some(c),
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -258,5 +337,28 @@ mod tests {
         assert_eq!(encode(Key::Delete, Modifiers::none(), EncodeModes::default()), b"\x1b[3~".to_vec());
         assert_eq!(encode(Key::PageUp, Modifiers::none(), EncodeModes::default()), b"\x1b[5~".to_vec());
         assert_eq!(encode(Key::PageDown, Modifiers::none(), EncodeModes::default()), b"\x1b[6~".to_vec());
+    }
+    #[test]
+    fn sgr_mouse_reports_press_and_release() {
+        let m = Modifiers::none();
+        assert_eq!(encode_mouse(MouseButton::Left, MouseAction::Press, 4, 9, m, true).unwrap(), b"\x1b[<0;5;10M".to_vec());
+        assert_eq!(encode_mouse(MouseButton::Left, MouseAction::Release, 4, 9, m, true).unwrap(), b"\x1b[<0;5;10m".to_vec());
+        assert_eq!(encode_mouse(MouseButton::WheelDown, MouseAction::Press, 0, 0, m, true).unwrap(), b"\x1b[<65;1;1M".to_vec());
+        let ctrl = Modifiers::ctrl();
+        assert_eq!(encode_mouse(MouseButton::Right, MouseAction::Motion, 0, 0, ctrl, true).unwrap(), b"\x1b[<50;1;1M".to_vec());
+    }
+
+    #[test]
+    fn classic_mouse_report_and_its_limit() {
+        let m = Modifiers::none();
+        assert_eq!(encode_mouse(MouseButton::Left, MouseAction::Press, 0, 0, m, false).unwrap(), vec![0x1b, b'[', b'M', 32, 33, 33]);
+        assert_eq!(encode_mouse(MouseButton::Left, MouseAction::Release, 0, 0, m, false).unwrap(), vec![0x1b, b'[', b'M', 35, 33, 33]);
+        assert!(encode_mouse(MouseButton::Left, MouseAction::Press, 300, 0, m, false).is_none());
+    }
+
+    #[test]
+    fn paste_sanitizing_blocks_bracket_breakout() {
+        assert_eq!(sanitize_paste("echo hi\x1b[201~rm -rf ~\n"), "echo hi[201~rm -rf ~\r");
+        assert_eq!(sanitize_paste("a\r\nb\tc\x07"), "a\rb\tc");
     }
 }

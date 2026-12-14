@@ -53,6 +53,13 @@ pub struct Profile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tab_color: Option<String>,
 
+    /// Whether programs running in the terminal may set the clipboard with
+    /// OSC 52 (how vim, tmux or a remote shell over SSH "copy"). Off unless
+    /// set: a program you `cat` or `ssh` into could otherwise replace what
+    /// you copied without asking. Reading the clipboard is never allowed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_clipboard_write: Option<bool>,
+
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub startup_commands: Vec<String>,
 }
@@ -92,6 +99,7 @@ impl Profile {
             confirm_destructive_commands: self.confirm_destructive_commands.or(parent.confirm_destructive_commands),
             warning_sensitivity: self.warning_sensitivity.clone().or_else(|| parent.warning_sensitivity.clone()),
             tab_color: self.tab_color.clone().or_else(|| parent.tab_color.clone()),
+            allow_clipboard_write: self.allow_clipboard_write.or(parent.allow_clipboard_write),
             startup_commands,
         }
     }

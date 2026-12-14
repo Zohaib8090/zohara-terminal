@@ -4,38 +4,69 @@
 
 use ratatui::style::{Color as RColor, Modifier, Style as RStyle};
 use ratatui::text::{Line, Span, Text};
-use ut_grid::{Color, Grid, Style};
+use ut_grid::{Cell, Color, Grid, Style, Terminal};
 
 /// Convert a `ut-grid` [`Grid`] into a ratatui [`Text`] — one [`Line`] per
 /// row, each made of the minimal [`Span`] runs needed to reproduce every
 /// style change left to right (mirrors `ut_renderer::render_row_ansi`'s
 /// coalescing, just targeting ratatui spans instead of ANSI bytes).
 pub fn grid_to_text(grid: &Grid) -> Text<'static> {
-    let lines: Vec<Line<'static>> = (0..grid.rows).map(|r| row_to_line(grid, r)).collect();
+    let lines: Vec<Line<'static>> = (0..grid.rows).map(|r| cells_to_line(grid.row(r), grid.cols, |_| false)).collect();
     Text::from(lines)
 }
 
-fn row_to_line(grid: &Grid, row: usize) -> Line<'static> {
-    let mut spans = Vec::new();
-    let mut current_style: Option<Style> = None;
-    let mut current_text = String::new();
+/// What a pane actually shows: the terminal's *view* (the live screen, or
+/// history if the user scrolled back) with the selection highlighted.
+pub fn terminal_to_text(terminal: &Terminal) -> Text<'static> {
+    let cols = terminal.cols();
+    let has_selection = terminal.selection().is_some();
+    let lines: Vec<Line<'static>> = (0..terminal.rows())
+        .map(|r| cells_to_line(terminal.view_row(r), cols, |c| has_selection && terminal.is_selected(r, c)))
+        .collect();
+    Text::from(lines)
+}
 
-    for cell in grid.row(row) {
+/// One row as the fewest spans that reproduce every style change. Rows
+/// are padded to `cols` with blanks so ratatui repaints stale content.
+fn cells_to_line(cells: &[Cell], cols: usize, selected: impl Fn(usize) -> bool) -> Line<'static> {
+    let mut spans = Vec::new();
+    let mut current: Option<(Style, bool)> = None;
+    let mut current_text = String::new();
+    let blank = Cell::blank();
+
+    for col in 0..cols {
+        let cell = cells.get(col).unwrap_or(&blank);
         if cell.width == 0 {
             continue; // wide-char placeholder
         }
-        if current_style != Some(cell.style) {
-            if let Some(style) = current_style.take() {
-                spans.push(Span::styled(std::mem::take(&mut current_text), to_ratatui_style(&style)));
+        let key = (cell.style, selected(col));
+        if current != Some(key) {
+            if let Some((style, sel)) = current.take() {
+                spans.push(Span::styled(std::mem::take(&mut current_text), cell_style(&style, sel)));
             }
-            current_style = Some(cell.style);
+            current = Some(key);
         }
         current_text.push_str(&cell.text);
     }
-    if let Some(style) = current_style {
-        spans.push(Span::styled(current_text, to_ratatui_style(&style)));
+    if let Some((style, sel)) = current {
+        spans.push(Span::styled(current_text, cell_style(&style, sel)));
     }
     Line::from(spans)
+}
+
+/// Selected cells are drawn in reverse video (flipping a cell that is
+/// already reversed back, so the selection always stands out).
+fn cell_style(style: &Style, selected: bool) -> RStyle {
+    let s = to_ratatui_style(style);
+    if selected {
+        if style.reverse {
+            s.remove_modifier(Modifier::REVERSED)
+        } else {
+            s.add_modifier(Modifier::REVERSED)
+        }
+    } else {
+        s
+    }
 }
 
 fn to_ratatui_style(style: &Style) -> RStyle {
@@ -184,5 +215,19 @@ mod tests {
         let g = dummy_grid();
         let text = grid_to_text(&g);
         assert_eq!(text.lines.len(), 1);
+    }
+
+    #[test]
+    fn scrolled_view_and_selection_are_drawn() {
+        let mut t = Terminal::new(6, 2);
+        t.feed(b"one\r\ntwo\r\nthree");
+        t.scroll_view(1);
+        let text = terminal_to_text(&t);
+        let row0: String = text.lines[0].spans.iter().map(|s| s.content.to_string()).collect();
+        assert_eq!(row0.trim_end(), "one");
+        t.start_selection(0, 0, ut_grid::SelectionKind::Line);
+        let text = terminal_to_text(&t);
+        assert!(text.lines[0].spans[0].style.add_modifier.contains(Modifier::REVERSED));
+        assert!(!text.lines[1].spans[0].style.add_modifier.contains(Modifier::REVERSED));
     }
 }

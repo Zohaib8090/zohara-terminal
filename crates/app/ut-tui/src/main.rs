@@ -1,87 +1,278 @@
-//! Thin binary: owns the real terminal (raw mode, alternate screen) and
-//! the crossterm event loop; all actual state and logic lives in `ut_tui`
-//! (the library half of this crate), which is what's unit-tested.
+//! Thin binary: owns the real terminal (raw mode, alternate screen, mouse
+//! capture, bracketed paste) and the crossterm event loop; all actual state
+//! and logic lives in `ut_tui` (the library half of this crate), which is
+//! what's unit-tested.
 //!
-//! Keybindings:
-//!   Ctrl+B then "  split horizontally, Ctrl+B then -  split vertically
-//!   Ctrl+B then x  close the active pane
-//!   Ctrl+B then z  toggle zoom on the active pane
+//! Keybindings (tmux-style Ctrl+B prefix, so ordinary input always reaches
+//! the shell):
+//!   Ctrl+B then "  split top/bottom        Ctrl+B then -  split side by side
+//!   Ctrl+B then x  close the active pane   Ctrl+B then z  zoom the active pane
+//!   Ctrl+B then c  new tab                 Ctrl+B then n / p  next / previous tab
+//!   Ctrl+B then 1-9  go to that tab        Ctrl+B then &  close the tab
 //!   Ctrl+B then q  quit
-//! (tmux-style prefix key, so ordinary Ctrl+B-less input always reaches the shell)
+//!   Shift+PageUp / Shift+PageDown  scroll back through history (or the wheel)
+//!
+//! Mouse: click a pane to focus it, drag to select (double click: word,
+//! triple click: line), drag a border between panes to resize them. When a
+//! program in the pane uses the mouse itself, hold Shift to select instead.
+//! Selected text is copied to your clipboard through the terminal this runs
+//! in (OSC 52). Paste with that terminal's own paste shortcut.
+//!
+//! `--allow-osc52` lets programs *inside* panes set the clipboard too (off
+//! by default: anything you `cat` or `ssh` into could otherwise overwrite
+//! what you copied).
 
-use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+use crossterm::event::{
+    self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event, KeyCode, KeyEventKind,
+    KeyModifiers, MouseButton as CtButton, MouseEvent, MouseEventKind,
+};
 use crossterm::terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen};
 use crossterm::ExecutableCommand;
 use ratatui::backend::CrosstermBackend;
+use ratatui::layout::Rect;
 use ratatui::Terminal as RatatuiTerminal;
-use std::io::{self, stdout};
-use std::time::Duration;
-use ut_input::{Key as UtKey, Modifiers as UtMods};
-use ut_tui::App;
-use ut_ui::Direction;
+use std::io::{self, stdout, Write};
+use std::time::{Duration, Instant};
+use ut_input::{Key as UtKey, Modifiers as UtMods, MouseButton};
+use ut_tui::{App, MouseInput, MouseKind};
+use ut_ui::{Direction, Rect as URect};
 
 fn main() -> io::Result<()> {
+    let allow_osc52 = std::env::args().any(|a| a == "--allow-osc52");
     let (cols, rows) = crossterm::terminal::size().unwrap_or((80, 24));
-    let mut app = App::new(cols, rows)?;
-    for pane in app.tab.panes_mut() {
-        pane.set_nonblocking(true)?;
-    }
+    let mut app = App::new(cols.saturating_sub(2).max(1), rows.saturating_sub(3).max(1))?;
 
     enable_raw_mode()?;
     stdout().execute(EnterAlternateScreen)?;
+    stdout().execute(EnableMouseCapture)?;
+    stdout().execute(EnableBracketedPaste)?;
     let backend = CrosstermBackend::new(stdout());
     let mut terminal = RatatuiTerminal::new(backend)?;
 
-    let result = run(&mut terminal, &mut app);
+    let result = run(&mut terminal, &mut app, allow_osc52);
 
+    let _ = stdout().execute(DisableBracketedPaste);
+    let _ = stdout().execute(DisableMouseCapture);
     disable_raw_mode()?;
     stdout().execute(LeaveAlternateScreen)?;
     result
 }
 
-fn run(terminal: &mut RatatuiTerminal<CrosstermBackend<io::Stdout>>, app: &mut App) -> io::Result<()> {
+/// Mouse state that lives between events: which pane a press started in
+/// (a drag keeps selecting there even when the pointer leaves it) and the
+/// last click, for counting double and triple clicks.
+#[derive(Default)]
+struct MouseState {
+    pane: Option<(u64, Rect)>,
+    last_click: Option<(Instant, u16, u16, u8)>,
+}
+
+fn run(terminal: &mut RatatuiTerminal<CrosstermBackend<io::Stdout>>, app: &mut App, allow_osc52: bool) -> io::Result<()> {
     let mut prefix_pending = false;
+    let mut mouse = MouseState::default();
 
     loop {
         app.pump_all();
+        let size = terminal.size()?;
+        let area = Rect::new(0, 0, size.width, size.height);
+        ut_tui::fit_panes(app, area);
         terminal.draw(|f| ut_tui::draw(f, app))?;
+
+        // Programs' clipboard writes: passed to the real terminal only if
+        // allowed; always drained.
+        let writes = app.take_clipboard_writes();
+        if allow_osc52 {
+            if let Some(text) = writes.last() {
+                copy_to_host_clipboard(text)?;
+            }
+        }
 
         if app.should_quit {
             return Ok(());
         }
 
-        if event::poll(Duration::from_millis(30))? {
-            if let Event::Key(key_event) = event::read()? {
+        if !event::poll(Duration::from_millis(30))? {
+            continue;
+        }
+        match event::read()? {
+            Event::Key(key_event) => {
                 if key_event.kind != KeyEventKind::Press {
                     continue;
                 }
+                let (code, mods) = (key_event.code, key_event.modifiers);
 
                 if prefix_pending {
                     prefix_pending = false;
-                    match key_event.code {
-                        KeyCode::Char('"') => app.split_active(Direction::Vertical, 40, 12)?,
-                        KeyCode::Char('-') => app.split_active(Direction::Horizontal, 40, 12)?,
+                    let (cols, rows) = active_size(app);
+                    match code {
+                        KeyCode::Char('"') => app.split_active(Direction::Vertical, cols, rows / 2)?,
+                        KeyCode::Char('-') => app.split_active(Direction::Horizontal, cols / 2, rows)?,
                         KeyCode::Char('x') => app.close_active(),
                         KeyCode::Char('z') => app.zoom_active(),
-                        KeyCode::Char('q') => {
-                            app.should_quit = true;
-                        }
+                        KeyCode::Char('c') => app.new_tab(cols, rows)?,
+                        KeyCode::Char('n') => app.next_tab(),
+                        KeyCode::Char('p') => app.prev_tab(),
+                        KeyCode::Char('&') => app.close_tab(),
+                        KeyCode::Char(d @ '1'..='9') => app.select_tab(d as usize - '1' as usize),
+                        KeyCode::Char('q') => app.should_quit = true,
+                        // Ctrl+B twice sends a real Ctrl+B to the shell.
+                        KeyCode::Char('b') if mods.contains(KeyModifiers::CONTROL) => app.handle_key(UtKey::Char('b'), UtMods::ctrl()),
                         _ => {}
                     }
                     continue;
                 }
 
-                if key_event.code == KeyCode::Char('b') && key_event.modifiers.contains(KeyModifiers::CONTROL) {
+                if code == KeyCode::Char('b') && mods.contains(KeyModifiers::CONTROL) {
                     prefix_pending = true;
                     continue;
                 }
 
-                if let Some((key, mods)) = translate(key_event.code, key_event.modifiers) {
-                    app.handle_key(key, mods);
+                if mods.contains(KeyModifiers::SHIFT) && !app.prompt.is_prompting() {
+                    match code {
+                        KeyCode::PageUp => {
+                            app.scroll_active(app.half_page());
+                            continue;
+                        }
+                        KeyCode::PageDown => {
+                            app.scroll_active(-app.half_page());
+                            continue;
+                        }
+                        _ => {}
+                    }
+                }
+
+                // Ctrl+Shift+C reaches us only from terminals that report
+                // it (most keep it for their own copy); copy the selection.
+                if mods.contains(KeyModifiers::CONTROL) && mods.contains(KeyModifiers::SHIFT) && matches!(code, KeyCode::Char('c' | 'C')) {
+                    if let Some(text) = app.selection_text() {
+                        copy_to_host_clipboard(&text)?;
+                    }
+                    continue;
+                }
+
+                if let Some((key, ut_mods)) = translate(code, mods) {
+                    app.handle_key(key, ut_mods);
                 }
             }
+            Event::Paste(text) => app.paste(&text),
+            Event::Mouse(ev) => {
+                if let Some(text) = handle_mouse(app, &mut mouse, ev, terminal.size()?) {
+                    copy_to_host_clipboard(&text)?;
+                }
+            }
+            // A resize needs nothing here: the next loop iteration fits
+            // every pane to the new size before drawing.
+            _ => {}
         }
     }
+}
+
+/// The active pane's current size, used as a new shell's starting size
+/// until the next frame fits it properly.
+fn active_size(app: &App) -> (u16, u16) {
+    app.tab.active_pane().map(|p| (p.terminal.cols() as u16, p.terminal.rows() as u16)).unwrap_or((80, 24))
+}
+
+fn handle_mouse(app: &mut App, state: &mut MouseState, ev: MouseEvent, size: ratatui::layout::Size) -> Option<String> {
+    let area = Rect::new(0, 0, size.width, size.height);
+    let (x, y) = (ev.column, ev.row);
+    let mods = UtMods {
+        ctrl: ev.modifiers.contains(KeyModifiers::CONTROL),
+        alt: ev.modifiers.contains(KeyModifiers::ALT),
+        shift: ev.modifiers.contains(KeyModifiers::SHIFT),
+    };
+    let button = |b: CtButton| match b {
+        CtButton::Left => MouseButton::Left,
+        CtButton::Middle => MouseButton::Middle,
+        CtButton::Right => MouseButton::Right,
+    };
+
+    // Dragging a split border.
+    if app.dragging_divider() {
+        match ev.kind {
+            MouseEventKind::Drag(_) => app.drag_divider(x as f32 + 0.5, y as f32 + 0.5),
+            MouseEventKind::Up(_) => app.end_divider_drag(),
+            _ => {}
+        }
+        return None;
+    }
+
+    let areas = ut_tui::pane_areas(app, area);
+    let under_pointer = areas.iter().find(|(_, _, inner)| contains(*inner, x, y)).map(|(id, _, inner)| (*id, *inner));
+
+    let kind = match ev.kind {
+        MouseEventKind::Down(b) => {
+            if under_pointer.is_none() {
+                // On a border: maybe the line between two panes.
+                let panes = ut_tui::panes_area(area);
+                let bounds = URect { x: 0.0, y: 0.0, w: panes.width as f32, h: panes.height as f32 };
+                if b == CtButton::Left && areas.len() > 1 && app.start_divider_drag(bounds, x as f32 + 0.5, y as f32 + 0.5, 1.0) {
+                    return None;
+                }
+                // A click on a pane's own border focuses it.
+                if let Some((id, _, _)) = areas.iter().find(|(_, outer, _)| contains(*outer, x, y)) {
+                    app.focus_pane(*id);
+                }
+                return None;
+            }
+            state.pane = under_pointer;
+            MouseKind::Press(button(b))
+        }
+        MouseEventKind::Up(b) => MouseKind::Release(button(b)),
+        MouseEventKind::Drag(b) => MouseKind::Drag(button(b)),
+        MouseEventKind::Moved => {
+            state.pane = under_pointer;
+            MouseKind::Move
+        }
+        MouseEventKind::ScrollUp => {
+            state.pane = under_pointer;
+            MouseKind::WheelUp
+        }
+        MouseEventKind::ScrollDown => {
+            state.pane = under_pointer;
+            MouseKind::WheelDown
+        }
+        _ => return None,
+    };
+    let (pane, inner) = state.pane?;
+
+    let mut clicks = 1;
+    if let MouseKind::Press(MouseButton::Left) = kind {
+        let now = Instant::now();
+        if let Some((at, lx, ly, n)) = state.last_click {
+            if now.duration_since(at) < Duration::from_millis(400) && lx == x && ly == y {
+                clicks = (n % 3) + 1;
+            }
+        }
+        state.last_click = Some((now, x, y, clicks));
+    }
+
+    let input = MouseInput {
+        pane,
+        col: x.saturating_sub(inner.x) as usize,
+        row: y as isize - inner.y as isize,
+        kind,
+        mods,
+        clicks,
+    };
+    let copied = app.handle_mouse(input);
+    if matches!(kind, MouseKind::Release(_)) {
+        state.pane = None;
+    }
+    copied
+}
+
+fn contains(r: Rect, x: u16, y: u16) -> bool {
+    x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height
+}
+
+/// Put `text` on the clipboard of the terminal this program runs in, with
+/// OSC 52 (Konsole, kitty, WezTerm, foot, Alacritty, iTerm2 and xterm with
+/// it enabled all support this; elsewhere it's silently ignored).
+fn copy_to_host_clipboard(text: &str) -> io::Result<()> {
+    let mut out = stdout();
+    write!(out, "\x1b]52;c;{}\x07", ut_grid::base64::encode(text.as_bytes()))?;
+    out.flush()
 }
 
 fn translate(code: KeyCode, mods: KeyModifiers) -> Option<(UtKey, UtMods)> {
@@ -92,6 +283,7 @@ fn translate(code: KeyCode, mods: KeyModifiers) -> Option<(UtKey, UtMods)> {
         KeyCode::Backspace => UtKey::Backspace,
         KeyCode::Delete => UtKey::Delete,
         KeyCode::Tab => UtKey::Tab,
+        KeyCode::BackTab => UtKey::Tab,
         KeyCode::Esc => UtKey::Escape,
         KeyCode::Up => UtKey::Up,
         KeyCode::Down => UtKey::Down,
@@ -105,5 +297,8 @@ fn translate(code: KeyCode, mods: KeyModifiers) -> Option<(UtKey, UtMods)> {
         KeyCode::F(n) => UtKey::Function(n),
         _ => return None,
     };
+    // A shifted letter already arrives as its capital; don't also mark it
+    // shifted, or it would no longer count as plain typing.
+    let ut_mods = if matches!(key, UtKey::Char(_)) && !ut_mods.ctrl && !ut_mods.alt { UtMods::none() } else { ut_mods };
     Some((key, ut_mods))
 }
