@@ -15,4 +15,4 @@
 pub mod render;
 pub mod settings;
 
-pub use render::{grid_to_layout_job, grid_to_rows};
+pub use render::{grid_to_layout_job, grid_to_rows, terminal_to_layout_job};

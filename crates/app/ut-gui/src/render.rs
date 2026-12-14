@@ -4,7 +4,7 @@
 //! inspectable without a window, which is what keeps this testable.
 
 use egui::{Color32, FontId, TextFormat};
-use ut_grid::{Color, Grid, Style};
+use ut_grid::{Cell, Color, Grid, Style, Terminal};
 
 /// Convert a `ut-grid` [`Grid`] into one [`egui::text::LayoutJob`] per row,
 /// each made of the minimal styled runs needed to reproduce every style
@@ -32,34 +32,71 @@ pub fn grid_to_layout_job(grid: &Grid, font_size: f32) -> egui::text::LayoutJob 
     combined
 }
 
+/// What a pane shows: the terminal's view (live screen or scrolled-back
+/// history) with the selection highlighted, as one layout job with rows
+/// joined by newlines. Every row is padded to the full width so rows line
+/// up and the text's size maps exactly onto the cell grid.
+pub fn terminal_to_layout_job(terminal: &Terminal, font_size: f32) -> egui::text::LayoutJob {
+    let mut combined = egui::text::LayoutJob::default();
+    let font = FontId::monospace(font_size);
+    let rows = terminal.rows();
+    let has_selection = terminal.selection().is_some();
+    for r in 0..rows {
+        let row_job = cells_to_layout_job(terminal.view_row(r), terminal.cols(), font_size, |c| has_selection && terminal.is_selected(r, c));
+        for section in row_job.sections {
+            let text = &row_job.text[section.byte_range.clone()];
+            combined.append(text, 0.0, section.format);
+        }
+        if r + 1 < rows {
+            combined.append("\n", 0.0, TextFormat { font_id: font.clone(), ..Default::default() });
+        }
+    }
+    combined
+}
+
+/// Background drawn behind selected text.
+pub const SELECTION_BG: Color32 = Color32::from_rgb(52, 92, 140);
+
 fn row_to_layout_job(grid: &Grid, row: usize, font_size: f32) -> egui::text::LayoutJob {
+    cells_to_layout_job(grid.row(row), grid.cols, font_size, |_| false)
+}
+
+fn cells_to_layout_job(cells: &[Cell], cols: usize, font_size: f32, selected: impl Fn(usize) -> bool) -> egui::text::LayoutJob {
     let mut job = egui::text::LayoutJob::default();
-    let mut current_style: Option<Style> = None;
+    let mut current: Option<(Style, bool)> = None;
     let mut current_text = String::new();
     let font = FontId::monospace(font_size);
+    let blank = Cell::blank();
 
-    let flush = |job: &mut egui::text::LayoutJob, text: &mut String, style: &Style, font: &FontId| {
+    let flush = |job: &mut egui::text::LayoutJob, text: &mut String, key: &(Style, bool), font: &FontId| {
         if text.is_empty() {
             return;
         }
-        job.append(text, 0.0, to_text_format(style, font.clone()));
+        let mut fmt = to_text_format(&key.0, font.clone());
+        if key.1 {
+            fmt.background = SELECTION_BG;
+            fmt.color = Color32::WHITE;
+        }
+        job.append(text, 0.0, fmt);
         text.clear();
     };
 
-    for cell in grid.row(row) {
+    for col in 0..cols {
+        let cell = cells.get(col).unwrap_or(&blank);
         if cell.width == 0 {
             continue; // wide-char placeholder
         }
-        if current_style != Some(cell.style) {
-            if let Some(style) = current_style {
-                flush(&mut job, &mut current_text, &style, &font);
+        let key = (cell.style, selected(col));
+        if current != Some(key) {
+            if let Some(prev) = current {
+                flush(&mut job, &mut current_text, &prev, &font);
             }
-            current_style = Some(cell.style);
+            current = Some(key);
         }
         current_text.push_str(&cell.text);
     }
-    if let Some(style) = current_style {
-        flush(&mut job, &mut current_text, &style, &font);
+    if let Some(prev) = current {
+        flush(&mut job, &mut current_text, &prev, &font);
     }
     job
 }
@@ -203,5 +240,17 @@ mod tests {
         let low = indexed_to_color32(232);
         let high = indexed_to_color32(255);
         assert!(low.r() < high.r());
+    }
+
+    #[test]
+    fn view_and_selection_are_rendered() {
+        let mut t = Terminal::new(6, 2);
+        t.feed(b"one\r\ntwo\r\nthree");
+        t.scroll_view(1);
+        let job = terminal_to_layout_job(&t, 14.0);
+        assert!(job.text.starts_with("one   \ntwo"));
+        t.start_selection(1, 0, ut_grid::SelectionKind::Line);
+        let job = terminal_to_layout_job(&t, 14.0);
+        assert!(job.sections.iter().any(|s| s.format.background == SELECTION_BG && job.text[s.byte_range.clone()].starts_with("two")));
     }
 }

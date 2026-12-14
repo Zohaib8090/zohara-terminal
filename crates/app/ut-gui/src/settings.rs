@@ -88,6 +88,8 @@ pub struct SettingsState {
     pub cursor_shape: usize,
     pub bell_style: usize,
     pub sensitivity: usize,
+    /// Let programs set the clipboard with OSC 52 (off by default).
+    pub allow_clipboard_write: bool,
     pub dirty: bool,
     /// Last save outcome, shown next to the Save button.
     pub status: Option<String>,
@@ -109,6 +111,7 @@ impl SettingsState {
             cursor_shape: 0,
             bell_style: 1, // visual
             sensitivity: 1, // medium
+            allow_clipboard_write: false,
             dirty: false,
             status: corrupt,
             service,
@@ -125,6 +128,7 @@ impl SettingsState {
         self.scrollback_lines = profile.scrollback_lines.unwrap_or(10_000);
         self.cursor_shape = CURSOR_SHAPES.iter().position(|s| Some(*s) == profile.cursor_shape.as_deref()).unwrap_or(0);
         self.bell_style = profile.bell_style.map(bell_style_index).unwrap_or(1);
+        self.allow_clipboard_write = profile.allow_clipboard_write.unwrap_or(false);
         self.sensitivity = profile
             .warning_sensitivity
             .as_deref()
@@ -145,6 +149,7 @@ impl SettingsState {
         profile.scrollback_lines = Some(self.scrollback_lines);
         profile.cursor_shape = Some(CURSOR_SHAPES[self.cursor_shape].to_string());
         profile.bell_style = Some(bell_style_from_index(self.bell_style));
+        profile.allow_clipboard_write = Some(self.allow_clipboard_write);
         profile.warning_sensitivity = Some(
             match self.sensitivity {
                 0 => "low",
@@ -183,6 +188,7 @@ mod tests {
         assert_eq!(s.font_size, 15.0);
         assert_eq!(s.sensitivity, 1, "medium is the default sensitivity");
         assert_eq!(s.cursor_shape, 0, "block cursor by default");
+        assert!(!s.allow_clipboard_write, "programs can't set the clipboard unless allowed");
     }
 
     #[test]
@@ -196,6 +202,7 @@ mod tests {
             s.cursor_shape = 2; // bar
             s.bell_style = 2; // audible
             s.sensitivity = 3; // critical
+            s.allow_clipboard_write = true;
             s.save();
         }
         let s = SettingsState::load_from(path.clone());
@@ -204,6 +211,7 @@ mod tests {
         assert_eq!(s.cursor_shape, 2);
         assert_eq!(s.bell_style, 2);
         assert_eq!(s.sensitivity, 3);
+        assert!(s.allow_clipboard_write);
         let _ = std::fs::remove_file(&path);
     }
 
