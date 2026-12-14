@@ -205,4 +205,30 @@ mod tests {
         let content: String = buffer.content.iter().map(|c| c.symbol()).collect();
         assert!(content.contains("confirm"));
     }
+
+    #[test]
+    fn panes_are_fitted_to_the_space_they_are_drawn_in() {
+        let mut app = App::new_with_command("/bin/cat", &[], 80, 24).unwrap();
+        let area = RRect::new(0, 0, 60, 20);
+        fit_panes(&mut app, area);
+        let t = app.tab.active_pane().unwrap();
+        // 20 rows minus the status line and the border; 60 minus the border.
+        assert_eq!((t.terminal.cols(), t.terminal.rows()), (58, 17));
+        app.split_active(ut_ui::Direction::Horizontal, 10, 10).unwrap();
+        fit_panes(&mut app, area);
+        let widths: Vec<usize> = app.tab.panes().iter().map(|p| p.terminal.cols()).collect();
+        assert_eq!(widths, vec![28, 28]);
+    }
+
+    #[test]
+    fn status_line_lists_tabs() {
+        let mut app = App::new_with_command("/bin/cat", &[], 40, 10).unwrap();
+        app.new_tab(40, 10).unwrap();
+        let backend = TestBackend::new(60, 10);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal.draw(|f| draw(f, &app)).unwrap();
+        let buffer = terminal.backend().buffer().clone();
+        let last_row: String = (0..60).map(|x| buffer[(x, 9)].symbol().to_string()).collect();
+        assert!(last_row.contains(" 1:") && last_row.contains(" 2:"), "{last_row}");
+    }
 }

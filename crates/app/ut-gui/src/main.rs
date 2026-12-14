@@ -14,6 +14,11 @@
 //!   --auto-type "<text>"         type this into the active pane (then Enter)
 //!                                 a few frames in, to prove keyboard input
 //!                                 and PTY output both actually work
+//!   --auto-split <horizontal|vertical>   split the active pane on frame 3
+//!   --auto-split-frame <n>       split on frame n instead (after --auto-type's
+//!                                 output, to see lines re-wrap)
+//!   --auto-scroll <lines>        scroll the active pane back this far on
+//!                                 frame 45, to see the scrollback view
 //!   --open-palette "<query>"     open the command palette and type this
 //!                                 query a few frames in, for screenshotting
 //!                                 the palette itself without simulating a
@@ -41,6 +46,8 @@ struct Args {
     exit_after_frames: Option<u32>,
     auto_type: Option<String>,
     auto_split: Option<SplitDirection>,
+    auto_split_frame: u32,
+    auto_scroll: Option<isize>,
     open_palette: Option<String>,
     palette_confirm: bool,
     open_settings: bool,
@@ -51,6 +58,8 @@ fn parse_args() -> Args {
     let mut exit_after_frames = None;
     let mut auto_type = None;
     let mut auto_split = None;
+    let mut auto_split_frame = 3;
+    let mut auto_scroll = None;
     let mut open_palette = None;
     let mut palette_confirm = false;
     let mut open_settings = false;
@@ -78,6 +87,14 @@ fn parse_args() -> Args {
                 };
                 i += 2;
             }
+            "--auto-split-frame" => {
+                auto_split_frame = raw.get(i + 1).and_then(|s| s.parse().ok()).unwrap_or(3);
+                i += 2;
+            }
+            "--auto-scroll" => {
+                auto_scroll = raw.get(i + 1).and_then(|s| s.parse().ok());
+                i += 2;
+            }
             "--open-palette" => {
                 open_palette = raw.get(i + 1).cloned();
                 i += 2;
@@ -93,7 +110,7 @@ fn parse_args() -> Args {
             _ => i += 1,
         }
     }
-    Args { screenshot, exit_after_frames, auto_type, auto_split, open_palette, palette_confirm, open_settings }
+    Args { screenshot, exit_after_frames, auto_type, auto_split, auto_split_frame, auto_scroll, open_palette, palette_confirm, open_settings }
 }
 
 fn build_palette() -> Palette {
@@ -145,7 +162,9 @@ struct GuiApp {
     auto_type: Option<String>,
     auto_typed: bool,
     auto_split: Option<SplitDirection>,
+    auto_split_frame: u32,
     auto_split_done: bool,
+    auto_scroll: Option<isize>,
     frame_count: u32,
     screenshot_saved: bool,
     palette: Palette,
@@ -192,7 +211,9 @@ impl GuiApp {
             auto_type: args.auto_type,
             auto_typed: false,
             auto_split: args.auto_split,
+            auto_split_frame: args.auto_split_frame,
             auto_split_done: false,
+            auto_scroll: args.auto_scroll,
             frame_count: 0,
             screenshot_saved: false,
             palette: build_palette(),
@@ -305,7 +326,7 @@ impl GuiApp {
             return;
         }
         if let Some(direction) = self.auto_split {
-            if self.frame_count == 3 {
+            if self.frame_count == self.auto_split_frame {
                 let _ = self.app.split_active(direction, 50, 15);
                 self.auto_split_done = true;
             }
@@ -724,12 +745,26 @@ impl eframe::App for GuiApp {
             }
         }
         self.maybe_auto_split();
+        if self.frame_count == 45 {
+            if let Some(lines) = self.auto_scroll {
+                self.app.scroll_active(lines);
+            }
+        }
         self.maybe_auto_type();
         self.maybe_auto_open_palette();
 
         if self.char_size.is_none() {
             let font_id = FontId::monospace(self.font_size);
-            let size = ctx.fonts(|f| egui::vec2(f.glyph_width(&font_id, ' '), f.row_height(&font_id)));
+            // Measured from real laid-out text, not from one glyph's
+            // metrics: a single glyph's width can be a hair narrower than
+            // the advance egui actually uses, and over 100 columns that
+            // adds up to the label wrapping its last character onto an
+            // extra line.
+            let size = ctx.fonts(|f| {
+                let wide = f.layout_no_wrap("M".repeat(100), font_id.clone(), Color32::WHITE).size().x / 100.0;
+                let tall = f.layout_no_wrap("M\n".repeat(100), font_id.clone(), Color32::WHITE).size().y / 101.0;
+                egui::vec2(wide.max(f.glyph_width(&font_id, ' ')), tall.max(f.row_height(&font_id)))
+            });
             self.char_size = Some(size);
         }
 
@@ -988,14 +1023,10 @@ impl GuiApp {
         for (pane_id, rect) in effective.rects(bounds) {
             let screen_rect = egui::Rect::from_min_size(avail.min + egui::vec2(rect.x, rect.y), egui::vec2(rect.w, rect.h));
 
-            let cols = ((rect.w - 12.0) / char_size.x).floor().max(10.0) as u16;
-            let rows = ((rect.h - 30.0) / char_size.y).floor().max(3.0) as u16;
-            if self.last_pane_sizes.get(&pane_id) != Some(&(cols, rows)) {
-                if let Some(pane) = self.app.tab.panes_mut().iter_mut().find(|p| p.id == pane_id) {
-                    let _ = pane.resize(cols, rows);
-                }
-                self.last_pane_sizes.insert(pane_id, (cols, rows));
-            }
+            // The size this pane's text area has room for, measured inside
+            // the frame below (after the header line) and applied after
+            // drawing, so the shell is told exactly what fits.
+            let mut wanted: Option<(u16, u16)> = None;
 
             let focused = Some(pane_id) == active_id;
             let stroke_color = if focused { Color32::from_rgb(100, 200, 220) } else { Color32::from_gray(70) };
@@ -1009,11 +1040,19 @@ impl GuiApp {
                         if let Some(terminal) = self.app.grid_for(pane_id) {
                             let mut header = if terminal.title.is_empty() { format!("pane {pane_id}") } else { terminal.title.clone() };
                             if terminal.view_offset() > 0 {
-                                header.push_str(&format!("   ↑ {} of {} lines back (Shift+PageDown or type to return)", terminal.view_offset(), terminal.scrollback_len()));
+                                header.push_str(&format!("   scrolled back {} of {} lines (Shift+PageDown or type to return)", terminal.view_offset(), terminal.scrollback_len()));
                             }
                             ui.label(egui::RichText::new(header).small().color(Color32::from_gray(150)));
+                            let space = ui.available_size();
+                            wanted = Some((
+                                (space.x / char_size.x).floor().max(10.0) as u16,
+                                (space.y / char_size.y).floor().max(3.0) as u16,
+                            ));
                             let job = crate::render::terminal_to_layout_job(terminal, font_size);
-                            let text_response = ui.label(job);
+                            // Never let egui wrap a row: wrapping is the
+                            // terminal's job, and a wrapped row would push
+                            // every row below it down.
+                            let text_response = ui.add(egui::Label::new(job).wrap_mode(egui::TextWrapMode::Extend));
                             let grid = terminal.grid();
                             let cell = egui::vec2(
                                 text_response.rect.width() / grid.cols.max(1) as f32,
@@ -1066,6 +1105,14 @@ impl GuiApp {
                         }
                     });
             });
+            if let Some((cols, rows)) = wanted {
+                if self.last_pane_sizes.get(&pane_id) != Some(&(cols, rows)) {
+                    if let Some(pane) = self.app.tab.panes_mut().iter_mut().find(|p| p.id == pane_id) {
+                        let _ = pane.resize(cols, rows);
+                    }
+                    self.last_pane_sizes.insert(pane_id, (cols, rows));
+                }
+            }
         }
     }
 }

@@ -125,12 +125,41 @@ cargo run -p ut-app -- run -- /bin/sh -c 'echo hello from ut-app'
 cargo run -p ut-app -- run -- rm -rf /        # refused: ut-safety flags it, exits 1
 cargo run -p ut-app -- run --force -- ls -la  # --force bypasses the gate
 
-cargo run -p ut-tui   # a real interactive multiplexer: splits, zoom, close, destructive-command
-                       # confirmation prompts, all over real shells. Ctrl+B is the prefix key
-                       # (", -, x, z, q) — see crates/app/ut-tui/src/main.rs for the full list.
+cargo run -p ut-tui   # a real interactive multiplexer: tabs, splits, zoom, close, scrollback,
+                       # mouse selection, safe paste and destructive-command confirmation
+                       # prompts, all over real shells. Ctrl+B is the prefix key (see below).
 
 cargo run -p ut-gui   # the same, in a real native OS window (eframe/egui). Same Ctrl+B prefix.
 ```
+
+### Keys and mouse (both windows)
+
+| What | Keys |
+|---|---|
+| Split top/bottom, side by side | Ctrl+B then `"`, Ctrl+B then `-` |
+| Close pane, zoom pane | Ctrl+B then `x`, Ctrl+B then `z` |
+| New tab, next/previous tab | Ctrl+B then `c`, Ctrl+B then `n` / `p` |
+| Go to tab 1 to 9, close tab | Ctrl+B then `1`..`9`, Ctrl+B then `&` |
+| Send a literal Ctrl+B, quit | Ctrl+B twice, Ctrl+B then `q` |
+| Scroll back / forward | Shift+PageUp / Shift+PageDown, or the mouse wheel |
+| Copy the selection | Ctrl+Shift+C, or Ctrl+C while text is selected (otherwise Ctrl+C sends ^C) |
+| Paste | Ctrl+Shift+V in the desktop window; in the TUI, the host terminal's own paste shortcut |
+| Desktop window only | Ctrl+Shift+T new tab, Ctrl+Shift+W close tab, Ctrl+Tab / Ctrl+PageDown next tab |
+
+Mouse: click a pane to focus it; drag to select (double-click selects a
+word, triple-click a line); drag a pane border to resize the split. When
+the program in a pane asks for mouse reports (vim, htop, less with
+`--mouse`), clicks and the wheel go to it instead; hold Shift to select
+anyway. Text re-wraps when a pane is resized.
+
+Paste is checked before it reaches the shell: escape sequences and other
+control characters are stripped, and a paste with hidden Unicode, control
+characters, or several lines without bracketed paste asks for a y/n first.
+
+Programs can ask to set the clipboard with OSC 52. That is **off by
+default**: turn it on with `ut-tui --allow-osc52`, or the "Let programs
+set the clipboard" box in the desktop window's settings. Programs can
+never read the clipboard.
 
 `ut-app run` spawns the given program behind a real `ut-pty`, feeds every
 byte of its output through `ut-ansi`/`ut-grid`, and prints the resulting
@@ -269,8 +298,7 @@ without needing a Rust toolchain at all.
 
 `ut-gui` gives the project a real native window, but it's still one plain
 window — no multi-window/tray/dropdown/PiP modes, no themes-as-settings
-(colors are hardcoded), no mouse-driven resize/drag for panes (only the
-Ctrl+B keyboard prefix), no font/appearance picker. The command palette
+(colors are hardcoded), no font/appearance picker. The command palette
 (`ut-palette`) covers actions, but not yet "search tabs/SSH hosts/saved
 workflows/files/settings/documentation/history" — those need the app
 layer to actually feed items from those sources into the registry it

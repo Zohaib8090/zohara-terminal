@@ -7,9 +7,23 @@ then `GOTCHAS.md` before writing any code.
 
 ## Where things stand right now
 
-- **Branch**: `claude/upbeat-sagan-bfhhua` (this is the active development
-  branch — push here unless told otherwise).
-- **Latest work** (2026-11-16): a security/quality audit of the whole
+- **Branch**: `terminal-basics` (active development branch since
+  2026-12-14; it starts from `main`). Branch names follow the task, never
+  `claude/...`. Nothing goes to `main` without the owner's OK. The old
+  `claude/upbeat-sagan-bfhhua` branch is left as it is.
+- **Latest work** (2026-12-14, `terminal-basics`): text re-wraps on
+  resize (both windows; the TUI now handles `Event::Resize`), viewable
+  scrollback (Shift+PageUp/PageDown, wheel), mouse (focus, select by
+  drag/double/triple click, drag pane borders, SGR/X10 reporting to
+  programs that ask), copy/paste (Ctrl+Shift+C/V, Ctrl+C copies only
+  with a selection, paste sanitized and confirmed when risky, OSC 52
+  set-only and off by default), and tabs. Also fixed: the desktop window
+  never sent Ctrl+C/Ctrl+X to the shell (egui turns them into
+  Copy/Cut events), rows wrapped one character early in the desktop
+  window, and uppercase letters weren't tracked by the confirmation gate
+  in the TUI.
+- **Earlier work** (2026-11-16):
+  a security/quality audit of the whole
   repo, followed by four fix commits:
   1. `41c05a2` — confirmation-gate bypasses closed (Ctrl+M/Ctrl+J now
      gated; cancel sends Ctrl+U so the shell line is really erased;
@@ -49,10 +63,9 @@ then `GOTCHAS.md` before writing any code.
   `ut-history`, `ut-notify`, `ut-search`) have zero dependents: no
   config-file location, no desktop notifications, no search keybinding,
   no history persistence/redaction.
-- **Front-end must-haves**: no mouse support, no copy/paste or clipboard
-  (no OSC 52), scrollback stored but unviewable, TUI drops
-  `Event::Resize`, no visible cursor in the TUI, one tab only, dead
-  panes never reaped or offered respawn.
+- **Front-end must-haves still open**: dead panes never reaped or
+  offered respawn; no search in scrollback. (Mouse, clipboard, scrollback
+  view, resize, TUI cursor and tabs were done on `terminal-basics`.)
 - `ut-cli` quoting: `rest.join(" ")` destroys quoted args; no --json.
 
 ## Git identity note (important, don't lose this)
