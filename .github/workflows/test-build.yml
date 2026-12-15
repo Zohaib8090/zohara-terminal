@@ -1,0 +1,83 @@
+name: Test build
+
+# Builds a branch that is still being tested, so it can be downloaded and
+# installed by hand before anything goes to main. Runs on every push to
+# terminal-basics or any test-* branch, and on demand from the Actions
+# tab. It only uploads files to the run: it never publishes to a channel
+# (publish-alpha.yml listens to "Build Arch package" on main only).
+#
+# Two downloads come out of each run:
+#   zohara-terminal-arch-<sha>  -> a .pkg.tar.zst, install with
+#                                  `sudo pacman -U zohara-terminal-*.pkg.tar.zst`
+#   zohara-terminal-bin-<sha>   -> a plain tarball with ut-tui, ut-gui,
+#                                  zohara and ut-app, run them in place.
+on:
+  push:
+    branches:
+      - terminal-basics
+      - 'test-*'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:latest
+    steps:
+      - name: Install base-devel, rust, and every PKGBUILD dependency
+        run: |
+          pacman -Syu --noconfirm --needed base-devel git rust \
+            openssl libxkbcommon libxcb libx11 mesa pkgconf
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: makepkg refuses to run as root, so build as a normal user
+        run: |
+          useradd -m builder
+          chown -R builder:builder "$GITHUB_WORKSPACE"
+
+      - name: Build the package with makepkg
+        run: |
+          su builder -c "cd '$GITHUB_WORKSPACE' && makepkg --noconfirm --skippgpcheck"
+
+      - name: Install it and check the binaries run
+        run: |
+          pacman -U --noconfirm "$GITHUB_WORKSPACE"/*.pkg.tar.zst
+          zohara check "rm -rf /" | grep -qi critical
+          ut-app run -- echo hello | grep -qi hello
+          test -x /usr/bin/ut-gui && test -x /usr/bin/ut-tui
+
+      - name: Make the plain tarball
+        run: |
+          short=$(echo "$GITHUB_SHA" | cut -c1-7)
+          dir="zohara-terminal-$short-x86_64"
+          mkdir -p "$dir"
+          cp target/release/ut-tui target/release/ut-gui \
+             target/release/zohara target/release/ut-app "$dir"/
+          cp packaging/zohara-terminal.desktop README.md "$dir"/
+          tar -czf "$dir.tar.gz" "$dir"
+          ls -lh *.tar.gz *.pkg.tar.zst
+
+      - name: Upload the Arch package
+        uses: actions/upload-artifact@v4
+        with:
+          name: zohara-terminal-arch-${{ github.sha }}
+          path: '*.pkg.tar.zst'
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload the plain tarball
+        uses: actions/upload-artifact@v4
+        with:
+          name: zohara-terminal-bin-${{ github.sha }}
+          path: 'zohara-terminal-*-x86_64.tar.gz'
+          if-no-files-found: error
+          retention-days: 14
