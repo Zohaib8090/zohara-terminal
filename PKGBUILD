@@ -18,7 +18,7 @@ pkgrel=1
 pkgdesc="Universal terminal application for Arch-based Linux — real multiplexer, SSH, workflows, plugins"
 arch=('x86_64' 'aarch64')
 url="https://github.com/Zohaib8090/zohara-terminal"
-license=('MIT')
+license=('LicenseRef-MIT-No-AI')
 depends=('gcc-libs' 'openssl' 'libxkbcommon' 'libxcb' 'libx11' 'mesa')
 makedepends=('rust' 'pkgconf')
 source=()
@@ -43,5 +43,5 @@ package() {
 
   install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
   install -Dm644 docs/SPEC.md "$pkgdir/usr/share/doc/$pkgname/SPEC.md"
-  install -Dm644 LICENSE-MIT "$pkgdir/usr/share/licenses/$pkgname/LICENSE-MIT"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

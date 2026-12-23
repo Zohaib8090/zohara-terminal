@@ -300,3 +300,13 @@ llama.cpp/remote-provider AI backend (Ollama is implemented; the
 list — all described in [`docs/SPEC.md`](docs/SPEC.md). The crate layout
 above is built so each of those is an addition to one crate, not a
 restructuring.
+
+## License
+
+Copyright (c) 2026 Zohaib Baig. Released under the [MIT No-AI License](LICENSE): the MIT terms plus one restriction.
+You may use, copy, change and share this project, but you may not train AI models on it or feed its code to AI tools.
+Because of that restriction it is not the standard MIT License and not open source by the usual definition.
+
+Versions released before this change stay under their earlier license (MIT or Apache-2.0).
+
+The texts of the earlier licenses are in [licenses/earlier](licenses/earlier).
