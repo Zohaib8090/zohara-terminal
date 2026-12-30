@@ -157,6 +157,26 @@ fn draw_panel(frame: &mut Frame, app: &App, panel: &Panel, area: RRect) {
             }
             (" Commands you ran ", lines, at + 1, "Enter puts it on the line, Tab saves it, Delete forgets it, Esc closes")
         }
+        Panel::Recovery { at, items, findings } => {
+            let mut lines: Vec<Line> = Vec::new();
+            match &*findings.lock().unwrap_or_else(|e| e.into_inner()) {
+                None => lines.push(Line::styled(" Looking for what's wrong...", quiet)),
+                Some(f) if f.is_empty() => lines.push(Line::styled(" Nothing stands out by itself.", quiet)),
+                Some(f) => lines.extend(f.iter().map(|f| Line::styled(format!(" ! {f}"), warn_style()))),
+            }
+            let mut line = 0;
+            for (i, item) in items.iter().enumerate() {
+                if i == 0 || items[i - 1].group != item.group {
+                    lines.push(Line::styled(format!(" {}", item.group), Style::default().add_modifier(Modifier::BOLD)));
+                }
+                if i == *at {
+                    line = lines.len();
+                }
+                let style = if i == *at { chosen } else { Style::default() };
+                lines.push(Line::styled(format!("   {} ", item.name), style));
+            }
+            (" Recovery ", lines, line, "Enter puts the command on the line for you to run, Esc goes to the shell")
+        }
         Panel::Unlock { password, problem } => {
             let mut lines = vec![Line::raw(" Type the history's password and press Enter."), Line::raw(format!(" {}_", "•".repeat(password.chars().count())))];
             lines.extend(problem.iter().map(|p| Line::styled(format!(" {p}"), warn_style())));

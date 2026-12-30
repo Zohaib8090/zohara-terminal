@@ -45,6 +45,11 @@ package() {
 
   install -Dm755 target/release/ut-tui "$pkgdir/usr/bin/ut-tui"
   ln -s ut-tui "$pkgdir/usr/bin/zohara-terminal"
+  # Repairs for when the desktop won't start, and a line about them on the
+  # text sign-in screens (Ctrl+Alt+F3).
+  ln -s ut-tui "$pkgdir/usr/bin/zohara-recovery"
+  install -Dm644 packaging/zohara-recovery.issue \
+    "$pkgdir/etc/issue.d/zohara-recovery.issue"
   install -Dm755 target/release/ut-gui "$pkgdir/usr/bin/ut-gui"
   install -Dm755 target/release/zohara "$pkgdir/usr/bin/zohara"
   install -Dm755 target/release/ut-app "$pkgdir/usr/bin/ut-app"

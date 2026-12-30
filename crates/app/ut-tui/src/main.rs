@@ -14,6 +14,7 @@
 //!   Ctrl+B then [ / ]  previous / next command
 //!   Ctrl+B then s  type into every pane    Ctrl+B then P  keep nothing typed here
 //!   Ctrl+B then h  the commands you ran    Ctrl+B then ,  settings
+//!   Ctrl+B then r  repairs, for when the desktop won't start
 //!   Ctrl+B then u  reopen the closed tab   Ctrl+B then q  quit
 //!   Shift+PageUp / Shift+PageDown  scroll back through history (or the wheel)
 //!
@@ -25,6 +26,9 @@
 //!
 //! Shell, starting folder, scrollback and the safety check follow the
 //! settings made in the desktop window (`ut_profile::config_path`).
+//!
+//! `--recovery`, or the name `zohara-recovery`, starts with those repairs
+//! and a plain shell: no settings, plugins, history or shell setup.
 //!
 //! `--allow-osc52` lets programs *inside* panes set the clipboard too (off
 //! by default: anything you `cat` or `ssh` into could otherwise overwrite
@@ -53,13 +57,19 @@ fn main() -> io::Result<()> {
     // The desktop window edits this profile.
     let profile = settings.config().profiles.get("default").cloned().unwrap_or_default();
     let allow_osc52 = allow_osc52 || profile.allow_clipboard_write.unwrap_or(false);
-    let options = ut_tui::panel::options(&profile);
+    let recovery = std::env::args().any(|a| a == "--recovery") || std::env::args().next().is_some_and(|a| a.ends_with("zohara-recovery"));
+    let options = if recovery { ut_tui::panel::recovery_options() } else { ut_tui::panel::options(&profile) };
     let mut app = App::with_options(cols.saturating_sub(2).max(1), rows.saturating_sub(3).max(1), options)?;
 
-    if profile.plugins.unwrap_or(false) {
-        app.load_users_plugins();
+    if recovery {
+        problem = None;
+        app.panel = Some(ut_tui::panel::recovery());
+    } else {
+        if profile.plugins.unwrap_or(false) {
+            app.load_users_plugins();
+        }
+        problem = problem.or(ut_tui::panel::begin(&mut app, &profile));
     }
-    problem = problem.or(ut_tui::panel::begin(&mut app, &profile));
 
     enable_raw_mode()?;
     stdout().execute(EnterAlternateScreen)?;
@@ -170,6 +180,7 @@ fn run(terminal: &mut RatatuiTerminal<CrosstermBackend<io::Stdout>>, app: &mut A
                         KeyCode::Char(d @ '1'..='9') => app.select_tab(d as usize - '1' as usize),
                         KeyCode::Char('q') => app.should_quit = true,
                         KeyCode::Char(',') => app.panel = Some(ut_tui::panel::settings()),
+                        KeyCode::Char('r') => app.panel = Some(ut_tui::panel::recovery()),
                         KeyCode::Char('h') => app.panel = Some(ut_tui::panel::history(app)),
                         KeyCode::Char('/') => app.find = Some(Default::default()),
                         KeyCode::Char('[') => app.jump_to_command(true),

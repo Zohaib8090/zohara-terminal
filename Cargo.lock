@@ -4004,6 +4004,7 @@ version = "0.1.0"
 name = "ut-system"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "ut-secrets",
 ]
 
@@ -4034,6 +4035,7 @@ dependencies = [
  "ut-secrets",
  "ut-session",
  "ut-shell",
+ "ut-system",
  "ut-ui",
 ]
 

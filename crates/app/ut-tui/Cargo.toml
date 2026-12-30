@@ -23,6 +23,7 @@ ut-links = { path = "../../core/ut-links" }
 ut-plugin-workflow = { path = "../../plugins/workflow" }
 ut-session = { path = "../../services/ut-session" }
 ut-grid = { path = "../../core/ut-grid" }
+ut-system = { path = "../../services/ut-system" }
 ut-config = { path = "../../core/ut-config" }
 ut-profile = { path = "../../services/ut-profile" }
 ut-ui = { path = "../ut-ui" }

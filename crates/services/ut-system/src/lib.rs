@@ -10,6 +10,7 @@
 //! their real output without needing them installed.
 
 pub mod packages;
+pub mod recovery;
 pub mod report;
 
 use std::process::{Command, Stdio};

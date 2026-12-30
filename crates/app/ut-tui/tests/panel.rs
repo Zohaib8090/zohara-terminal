@@ -61,5 +61,40 @@ fn settings_and_history_are_kept_on_disk() {
     type_text(&mut app, "a password");
     app.panel_key(Key::Enter);
     assert_eq!(panel::found(&app, "").len(), 2);
+
+
+    // For repairs: a shell that ignores the user's broken setup, and
+    // commands that wait on the line.
+    std::env::set_var("HOME", &home);
+    std::fs::write(home.join(".bashrc"), "exit 1\n").unwrap();
+    let mut app = App::with_options(100, 30, panel::recovery_options()).unwrap();
+    app.panel = Some(panel::recovery());
+    let Some(panel::Panel::Recovery { items, .. }) = &app.panel else { panic!() };
+    let (count, disks) = (items.len(), items.iter().position(|i| i.command == "df -h").unwrap());
+    let report = items.iter().position(|i| i.name.contains("report")).unwrap();
+    let screen = |app: &mut App, what: &str| {
+        let start = std::time::Instant::now();
+        loop {
+            app.pump_all();
+            let text = app.grid_for(app.active_pane_id().unwrap()).unwrap().plain_text().join("\n");
+            if text.contains(what) || start.elapsed().as_secs() > 5 {
+                break text;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+    screen(&mut app, "recovery");
+    (0..disks).for_each(|_| assert_eq!(app.panel_key(Key::Down), After::Nothing));
+    app.panel_key(Key::Enter);
+    let text = screen(&mut app, "df -h");
+    assert!(app.panel.is_none() && text.contains("df -h") && !text.contains("Filesystem"), "{text}");
+    app.handle_key(Key::Enter, ut_input::Modifiers::none());
+    assert!(screen(&mut app, "Filesystem").contains("Filesystem"));
+    app.panel = Some(panel::recovery());
+    (0..count).for_each(|_| assert_eq!(app.panel_key(Key::PageDown), After::Nothing));
+    (report + 1..count).for_each(|_| assert_eq!(app.panel_key(Key::Up), After::Nothing));
+    app.panel_key(Key::Enter);
+    let saved = std::fs::read_to_string(home.join("zohara-support-report.txt")).unwrap();
+    assert!(saved.contains("Mode: recovery"));
     std::fs::remove_dir_all(&home).unwrap();
 }

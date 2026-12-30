@@ -56,6 +56,7 @@ jobs:
           zohara check "rm -rf /" | grep -qi critical
           ut-app run -- echo hello | grep -qi hello
           test -x /usr/bin/ut-gui && test -x /usr/bin/ut-tui
+          test -x /usr/bin/zohara-recovery && test -s /etc/issue.d/zohara-recovery.issue
 
       - name: Make the plain tarball
         run: |

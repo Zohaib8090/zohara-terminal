@@ -309,6 +309,16 @@ password or key that `ut-secrets` recognises, and anything typed in a
 private pane or while the shell hides typing, are not kept. `ut-gui --safe`
 starts with default settings, no plugins and no history.
 
+## When the desktop won't start
+
+Press Ctrl+Alt+F3, sign in, and type `zohara-recovery`. It says what looks
+wrong (a full disk, a failed sign-in screen, an update cut short) and lists
+repairs: start the sign-in screen again, undo the last update, go back to a
+snapshot, put Plasma's settings aside, connect to Wi-Fi, save a report.
+Each one is a command put on the line for you to read and run. It uses a
+plain shell without your own setup, settings or plugins, since those may be
+what's broken. In `ut-tui` the same list is on Ctrl+B then `r`.
+
 ## Drop-down window, tray and pictures
 
 `ut-gui --drop-down` opens a window at the top of the screen; starting it

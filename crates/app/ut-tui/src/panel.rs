@@ -6,10 +6,12 @@
 
 use crate::{App, Options};
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use ut_config::Profile;
 use ut_history::store::{Opened, Store};
 use ut_input::Key;
 use ut_profile::ProfileService;
+use ut_system::recovery::{self, Item};
 
 /// The profile both front ends edit.
 const PROFILE: &str = "default";
@@ -44,6 +46,8 @@ const ASKS: [(&str, &str); 4] =
 pub enum Panel {
     Settings { at: usize, profile: Box<Profile>, typing: Option<String>, problem: Option<String> },
     History { at: usize, query: String },
+    /// For when the desktop won't start. `findings` fills in when known.
+    Recovery { at: usize, items: Vec<Item>, findings: Arc<Mutex<Option<Vec<String>>>> },
     /// The history's file has a password.
     Unlock { password: String, problem: Option<String> },
 }
@@ -65,6 +69,57 @@ fn read_profile() -> (ProfileService, Profile, Option<String>) {
 pub fn settings() -> Panel {
     let (_, profile, problem) = read_profile();
     Panel::Settings { at: 0, profile: Box::new(profile), typing: None, problem }
+}
+
+/// Look for what's wrong in the background: on a sick computer that can take
+/// long, and the repairs shouldn't wait for it.
+pub fn recovery() -> Panel {
+    let findings = Arc::new(Mutex::new(None));
+    let found = findings.clone();
+    std::thread::spawn(move || {
+        let result = recovery::findings();
+        *found.lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
+    });
+    let mut items = recovery::items(&ut_profile::data_dir());
+    // Restarting comes last.
+    let mut done = items.split_off(items.iter().position(|i| i.group == "Done").unwrap_or(items.len()));
+    // Its own settings can be what's broken, too.
+    let config = ut_profile::config_path();
+    if let Some(path) = config.to_str().filter(|_| config.is_file()) {
+        let path = ut_links::shell_quote(path);
+        items.push(Item { group: "This terminal", name: "Put its settings aside".into(), command: format!("mv -v {path} {path}.old") });
+    }
+    items.push(Item { group: "This terminal", name: "Save a report for asking for help".into(), command: REPORT.into() });
+    items.append(&mut done);
+    Panel::Recovery { at: 0, items, findings }
+}
+
+/// How a terminal for repairs starts: nothing of the user's own setup is
+/// read, since that may be what's broken.
+pub fn recovery_options() -> Options {
+    let usual = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+    let path = std::env::var("PATH").map(|p| format!("{p}:{usual}")).unwrap_or_else(|_| usual.into());
+    let env = [("PATH", path.as_str()), ("PS1", "recovery $PWD $ "), ("ENV", ""), ("HISTFILE", "/dev/null")];
+    Options {
+        shell: Some("/bin/sh".into()),
+        env: env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+        type_to_confirm: true,
+        ..Options::default()
+    }
+}
+
+/// Not a command for the shell: the panel does it itself.
+const REPORT: &str = "report";
+
+/// The report, in the home folder. Returns what to tell the user.
+fn save_report() -> String {
+    let text = ut_system::report::build(&[("Version".into(), env!("CARGO_PKG_VERSION").into()), ("Mode".into(), "recovery".into())]);
+    let folder = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| "/tmp".into());
+    let file = folder.join("zohara-support-report.txt");
+    match ut_history::store::write_private(&file, text.as_bytes()) {
+        Ok(()) => format!("Saved as {}", file.display()),
+        Err(e) => format!("It could not be saved: {e}"),
+    }
 }
 
 /// The history, or the question for its password.
@@ -177,6 +232,7 @@ impl App {
         let (keep, after) = match &mut panel {
             Panel::Settings { at, profile, typing, problem } => self.settings_key(key, at, profile, typing, problem),
             Panel::History { at, query } => (self.history_key(key, at, query), After::Nothing),
+            Panel::Recovery { at, items, .. } => (self.recovery_key(key, at, items), After::Nothing),
             Panel::Unlock { password, problem } => {
                 let done = match key {
                     Key::Escape => return After::Nothing,
@@ -270,6 +326,32 @@ impl App {
             }
         }
         (true, After::Settings)
+    }
+
+    /// Returns whether the panel stays open.
+    fn recovery_key(&mut self, key: Key, at: &mut usize, items: &[Item]) -> bool {
+        match key {
+            Key::Up => *at = step(*at, items.len(), false),
+            Key::Down => *at = step(*at, items.len(), true),
+            Key::PageUp => *at = at.saturating_sub(10),
+            Key::PageDown => *at = (*at + 10).min(items.len().saturating_sub(1)),
+            Key::Escape | Key::Char('q') => return false,
+            Key::Enter => {
+                let Some(item) = items.get(*at) else { return true };
+                let say = if item.command == REPORT {
+                    save_report()
+                } else {
+                    match self.type_command(&item.command, false) {
+                        Ok(()) => "Enter runs it, Ctrl+U clears it. Ctrl+B then r brings the list back.".into(),
+                        Err(why) => format!("It can't be typed now: {why}"),
+                    }
+                };
+                self.events.push(crate::Event::Notice(say));
+                return item.command == REPORT;
+            }
+            _ => {}
+        }
+        true
     }
 
     /// Returns whether the panel stays open.

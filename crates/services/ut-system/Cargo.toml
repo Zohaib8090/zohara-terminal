@@ -6,4 +6,5 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+libc = "0.2"
 ut-secrets = { path = "../ut-secrets" }
