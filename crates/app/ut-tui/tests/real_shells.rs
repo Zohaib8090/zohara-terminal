@@ -31,6 +31,8 @@ fn each_shell(test: &str, f: impl Fn(&mut Shell)) {
         std::fs::create_dir_all(&home).unwrap();
         // Zsh asks a new user questions when it finds no setup file.
         std::fs::write(home.join(".zshrc"), "PROMPT='%~ %% '\nHISTSIZE=100\n").unwrap();
+        // Ubuntu's own setup stops to ask about folder permissions.
+        std::fs::write(home.join(".zshenv"), "skip_global_compinit=1\n").unwrap();
         std::fs::write(home.join(".bashrc"), "PS1='\\w \\$ '\n").unwrap();
         let h = home.to_string_lossy().into_owned();
         let env = [("HOME", h.clone()), ("XDG_CONFIG_HOME", format!("{h}/c")), ("XDG_DATA_HOME", format!("{h}/d")), ("ZDOTDIR_UNUSED", String::new())];

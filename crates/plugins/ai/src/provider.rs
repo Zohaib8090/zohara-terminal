@@ -168,7 +168,7 @@ impl<P: AiProvider> NetworkAssistant<P> {
     /// (or explanatory text). Checked against `ctx`'s granted permissions
     /// before any network call is made.
     pub fn ask(&self, ctx: &PluginContext, question: &str) -> Result<PluginAction, ProviderError> {
-        if !ctx.permissions().network {
+        if ctx.use_network().is_err() {
             return Err(ProviderError::PermissionDenied);
         }
         let answer = self.provider.generate(question)?;

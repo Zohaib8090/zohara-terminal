@@ -35,7 +35,7 @@ jobs:
       - name: Install base-devel, rust, and every PKGBUILD dependency
         run: |
           pacman -Syu --noconfirm --needed base-devel git rust \
-            openssl libxkbcommon libxcb libx11 mesa pkgconf
+            gcc-libs openssl libxkbcommon libxcb libx11 mesa pkgconf
 
       - name: Checkout
         uses: actions/checkout@v4

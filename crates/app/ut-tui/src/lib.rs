@@ -412,6 +412,9 @@ impl App {
     /// non-blocking mode (see `ut_session::Pane::set_nonblocking`) or this
     /// will stall on whichever pane has no output ready.
     pub fn pump_all(&mut self) {
+        // Typing into every pane ends with the second-last one, so a later
+        // split doesn't surprise anyone.
+        self.broadcast &= self.tab.panes().len() > 1;
         let mut buf = [0u8; 16384];
         let has_plugins = !self.plugins.is_empty();
         let mut chunks: Vec<Vec<u8>> = Vec::new();
@@ -1728,6 +1731,18 @@ impl App {
             pane.terminal.scroll_to_line(hit.line);
         }
         self.find = Some(find);
+    }
+
+    /// Select the current hit, for a front end with no colour of its own
+    /// for it.
+    pub fn select_find(&mut self) {
+        let hit = self.find.as_ref().and_then(|f| f.hits.get(f.current)).copied();
+        let Some(terminal) = self.tab.active_pane_mut().map(|p| &mut p.terminal) else { return };
+        terminal.clear_selection();
+        let Some(hit) = hit else { return };
+        let Some(row) = hit.line.checked_sub(terminal.view_line_number(0)).filter(|r| *r < terminal.rows() as u64) else { return };
+        terminal.start_selection(row as usize, hit.from, SelectionKind::Simple);
+        terminal.extend_selection(row as usize, hit.to);
     }
 
     /// Jump to the prompt before (or after) the top of the view.

@@ -13,9 +13,8 @@
 //! `#[ignore]`d by default, but were verified against a real local test
 //! server in development, `forward`'s with `AllowTcpForwarding yes`).
 //!
-//! Not yet implemented: dynamic (SOCKS) forwarding and ProxyJump chaining
-//! — see [`forward`]'s module docs for why dynamic forwarding specifically
-//! is scoped out for now.
+//! Jump hosts go through [`client::SshClient::connect_through`]. The desktop
+//! window itself runs the system's `ssh`, which reads `ProxyJump` on its own.
 
 pub mod client;
 pub mod forward;

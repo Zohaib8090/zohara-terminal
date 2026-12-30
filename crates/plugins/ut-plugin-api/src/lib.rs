@@ -14,7 +14,13 @@
 //! constructing a `PluginContext` scoped to one plugin's granted
 //! `Permissions`, calling the [`Plugin`] trait's hooks at the right times,
 //! and never handing a plugin a capability its permissions don't list.
+//!
+//! These limits hold for what goes through the context. A plugin loaded
+//! from a `.so` is native code in this process, so nothing here can stop
+//! one that ignores the context: only the signature check decides whether
+//! such a plugin is trusted at all.
 
+use std::path::{Path, PathBuf};
 use ut_safety::{PrivilegeContext, Report};
 
 /// What a plugin is allowed to do. Mirrors the spec's "Plugin permissions"
@@ -107,13 +113,59 @@ impl<'a> PluginContext<'a> {
     /// user action to run — this never executes anything itself, matching
     /// "Show generated command before execution" / "Require explicit
     /// approval to run" / "Never execute silently".
+    /// A command that becomes administrator also needs `elevate_privileges`.
     pub fn suggest_input(&self, action: PluginAction) -> Result<PluginAction, PluginError> {
-        if self.permissions.suggest_input || self.permissions.write_input {
-            Ok(action)
+        if !(self.permissions.suggest_input || self.permissions.write_input) {
+            return Err(PluginError::PermissionDenied("suggest_input"));
+        }
+        if let PluginAction::SuggestCommand(c) | PluginAction::RunCommand(c) = &action {
+            if !self.permissions.elevate_privileges && becomes_admin(c) {
+                return Err(PluginError::PermissionDenied("elevate_privileges"));
+            }
+        }
+        Ok(action)
+    }
+
+    /// Ask before any request that leaves this computer's own programs.
+    pub fn use_network(&self) -> Result<(), PluginError> {
+        if self.permissions.network {
+            Ok(())
         } else {
-            Err(PluginError::PermissionDenied("suggest_input"))
+            Err(PluginError::PermissionDenied("network"))
         }
     }
+
+    /// The real path to open for `path`, if it's inside one of the
+    /// plugin's folders. Links and `..` are followed first, so neither
+    /// leads out. A file that doesn't exist yet needs an existing folder.
+    pub fn open_path(&self, path: &Path) -> Result<PathBuf, PluginError> {
+        const DENIED: PluginError = PluginError::PermissionDenied("filesystem_roots");
+        let real = match path.canonicalize() {
+            Ok(real) => real,
+            // A link to nowhere would be followed when written to.
+            Err(_) if path.symlink_metadata().is_ok() => return Err(DENIED),
+            Err(_) => {
+                let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else { return Err(DENIED) };
+                let folder = if folder.as_os_str().is_empty() { Path::new(".") } else { folder };
+                folder.canonicalize().map_err(|_| DENIED)?.join(name)
+            }
+        };
+        let inside = |root: &String| Path::new(root).canonicalize().is_ok_and(|root| real.starts_with(root));
+        if self.permissions.filesystem_roots.iter().any(inside) {
+            Ok(real)
+        } else {
+            Err(DENIED)
+        }
+    }
+}
+
+/// Whether any word of `command` is a program that becomes administrator.
+/// Quotes are dropped first (`s"u"do` is sudo), so this errs toward yes.
+fn becomes_admin(command: &str) -> bool {
+    let plain: String = command.chars().filter(|c| !matches!(c, '"' | '\'' | '\\')).collect();
+    plain
+        .split(|c: char| c.is_whitespace() || "|&;(){}`$<>=".contains(c))
+        .any(|w| matches!(w.rsplit('/').next().unwrap_or(w), "sudo" | "sudoedit" | "doas" | "pkexec" | "su" | "run0"))
 }
 
 /// What a plugin wants to happen next, returned from a hook. The host
@@ -237,5 +289,41 @@ mod tests {
         let mut probe = Probe { got_output: false };
         probe.on_output(&ctx, "hi");
         assert!(probe.got_output);
+    }
+
+    #[test]
+    fn network_and_admin_commands_need_their_own_permission() {
+        let privilege = PrivilegeContext::local_normal_user();
+        let with = |p: Permissions| PluginContext::new(p, &privilege, &[], None);
+        let plain = with(Permissions { suggest_input: true, ..Default::default() });
+        assert_eq!(plain.use_network(), Err(PluginError::PermissionDenied("network")));
+        assert!(with(Permissions { network: true, ..Default::default() }).use_network().is_ok());
+        for c in ["sudo pacman -Syu", "true; /usr/bin/doas ls", "echo $(s\"u\"do id)", "X=1 pkexec id"] {
+            let asked = PluginAction::SuggestCommand(c.into());
+            assert_eq!(plain.suggest_input(asked.clone()), Err(PluginError::PermissionDenied("elevate_privileges")), "{c}");
+            assert!(with(Permissions { suggest_input: true, elevate_privileges: true, ..Default::default() }).suggest_input(asked).is_ok());
+        }
+        assert!(plain.suggest_input(PluginAction::SuggestCommand("ls sudoku".into())).is_ok());
+    }
+
+    #[test]
+    fn files_open_only_inside_the_plugins_folders() {
+        let base = std::env::temp_dir().join(format!("ut-plugin-files-{}", std::process::id()));
+        let root = base.join("mine");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a"), "").unwrap();
+        std::fs::write(base.join("secret"), "").unwrap();
+        std::os::unix::fs::symlink(base.join("secret"), root.join("link")).unwrap();
+        std::os::unix::fs::symlink(base.join("later"), root.join("dangling")).unwrap();
+        let privilege = PrivilegeContext::local_normal_user();
+        let allowed = Permissions { filesystem_roots: vec![root.to_string_lossy().into()], ..Default::default() };
+        let ctx = PluginContext::new(allowed, &privilege, &[], None);
+        assert!(ctx.open_path(&root.join("a")).is_ok());
+        assert!(ctx.open_path(&root.join("new")).is_ok());
+        for out in [root.join("../secret"), root.join("link"), root.join("dangling"), base.join("secret"), root.join("..")] {
+            assert!(ctx.open_path(&out).is_err(), "{out:?}");
+        }
+        assert!(PluginContext::new(Permissions::default(), &privilege, &[], None).open_path(&root.join("a")).is_err());
+        std::fs::remove_dir_all(&base).unwrap();
     }
 }

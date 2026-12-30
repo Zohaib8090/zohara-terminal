@@ -82,9 +82,12 @@ pub fn draw(frame: &mut Frame, app: &App) {
     // than taking space from them, so asking a question never resizes (and
     // re-wraps) the shells underneath.
     let prompt_lines: Option<Vec<Line>> = match &app.prompt {
-        PromptState::Confirming { report_summary, .. } => {
-            let mut lines = vec![Line::styled("Destructive command — send anyway? (y/n)", warn_style())];
+        PromptState::Confirming { pending_line, report_summary, phrase, typed } => {
+            let mut lines = vec![Line::styled(if phrase.is_some() { "Run this command?" } else { "Run this command? (y/n)" }, warn_style()), Line::raw(format!("  {pending_line}"))];
             lines.extend(report_summary.iter().map(|s| Line::raw(s.clone())));
+            if let Some(phrase) = phrase {
+                lines.push(Line::raw(format!("Type {phrase} and press Enter to run it, Esc to leave it: {typed}_")));
+            }
             Some(lines)
         }
         PromptState::ConfirmingUnknown => Some(vec![
@@ -135,7 +138,29 @@ fn draw_status_line(frame: &mut Frame, app: &App, area: RRect) {
         spans.push(Span::styled(label, style));
         spans.push(Span::raw(" "));
     }
-    spans.push(Span::styled(" Ctrl+B: c new tab · n/p switch · \" split · - split · x close", Style::default().fg(Color::DarkGray)));
+    let hint = |text: String| Span::styled(text, Style::default().fg(Color::Yellow));
+    if let Some(find) = &app.find {
+        let count = match &find.error {
+            Some(why) => why.clone(),
+            None if find.query.is_empty() => String::new(),
+            None => format!("{}/{}", if find.hits.is_empty() { 0 } else { find.current + 1 }, find.hits.len()),
+        };
+        spans.push(hint(format!(" Search: {}_ {count}  Enter older · Tab newer · Esc done", find.query)));
+        frame.render_widget(Paragraph::new(Line::from(spans)), RRect { x: area.x, y: area.bottom() - 1, width: area.width, height: 1 });
+        return;
+    }
+    if let Some(id) = app.active_pane_id() {
+        if let Some(e) = app.ended(id) {
+            spans.push(hint(format!(" Ended with code {}. Enter starts it again, Esc closes it. ", e.code.map_or("?".into(), |c| c.to_string()))));
+        }
+        if app.is_private(id) {
+            spans.push(hint(" private ".into()));
+        }
+        if app.broadcast {
+            spans.push(hint(" typing goes to every pane ".into()));
+        }
+    }
+    spans.push(Span::styled(" Ctrl+B: c new tab · n/p switch · \" split · - split · / search · x close", Style::default().fg(Color::DarkGray)));
     let line_area = RRect { x: area.x, y: area.bottom() - 1, width: area.width, height: 1 };
     frame.render_widget(Paragraph::new(Line::from(spans)), line_area);
 }

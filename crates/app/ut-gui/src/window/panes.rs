@@ -270,6 +270,12 @@ impl GuiApp {
         let ctx = ui.ctx().clone();
         let id = super::terminal_id();
         let response = ui.interact(area, id, Sense::click());
+        // What a screen reader says: the last lines, with the cursor's.
+        response.widget_info(|| {
+            let text = self.app.tab.active_pane().map(|p| p.terminal.plain_text()).unwrap_or_default();
+            let last: Vec<&str> = text.iter().map(|l| l.trim_end()).filter(|l| !l.is_empty()).collect();
+            egui::WidgetInfo::labeled(egui::WidgetType::Other, true, last[last.len().saturating_sub(12)..].join("\n"))
+        });
         // The shell gets Tab, the arrows and Esc; egui would move between
         // buttons with them.
         ctx.memory_mut(|m| {

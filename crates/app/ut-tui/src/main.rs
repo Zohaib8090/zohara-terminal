@@ -9,7 +9,11 @@
 //!   Ctrl+B then x  close the active pane   Ctrl+B then z  zoom the active pane
 //!   Ctrl+B then c  new tab                 Ctrl+B then n / p  next / previous tab
 //!   Ctrl+B then 1-9  go to that tab        Ctrl+B then &  close the tab
-//!   Ctrl+B then q  quit
+//!   Ctrl+B then arrows  go to the pane there    Ctrl+B then Ctrl+arrows  resize it
+//!   Ctrl+B then /  search (Enter: older, Tab: newer, Esc: done)
+//!   Ctrl+B then [ / ]  previous / next command
+//!   Ctrl+B then s  type into every pane    Ctrl+B then P  keep nothing typed here
+//!   Ctrl+B then u  reopen the closed tab   Ctrl+B then q  quit
 //!   Shift+PageUp / Shift+PageDown  scroll back through history (or the wheel)
 //!
 //! Mouse: click a pane to focus it, drag to select (double click: word,
@@ -34,13 +38,14 @@ use ratatui::Terminal as RatatuiTerminal;
 use std::io::{self, stdout, Write};
 use std::time::{Duration, Instant};
 use ut_input::{Key as UtKey, Modifiers as UtMods, MouseButton};
-use ut_tui::{App, MouseInput, MouseKind};
-use ut_ui::{Direction, Rect as URect};
+use ut_tui::{App, MouseInput, MouseKind, Options};
+use ut_ui::{Direction, Rect as URect, Side};
 
 fn main() -> io::Result<()> {
     let allow_osc52 = std::env::args().any(|a| a == "--allow-osc52");
     let (cols, rows) = crossterm::terminal::size().unwrap_or((80, 24));
-    let mut app = App::new(cols.saturating_sub(2).max(1), rows.saturating_sub(3).max(1))?;
+    let options = Options { shell_setup: Some(ut_shell::default_dir()), type_to_confirm: true, ..Default::default() };
+    let mut app = App::with_options(cols.saturating_sub(2).max(1), rows.saturating_sub(3).max(1), options)?;
 
     enable_raw_mode()?;
     stdout().execute(EnterAlternateScreen)?;
@@ -101,8 +106,21 @@ fn run(terminal: &mut RatatuiTerminal<CrosstermBackend<io::Stdout>>, app: &mut A
                 }
                 let (code, mods) = (key_event.code, key_event.modifiers);
 
+                if app.find.is_some() {
+                    search_key(app, code);
+                    continue;
+                }
+
                 if prefix_pending {
                     prefix_pending = false;
+                    if let Some(side) = side(code) {
+                        if mods.contains(KeyModifiers::CONTROL) {
+                            app.resize_pane(side);
+                        } else {
+                            app.focus_side(side);
+                        }
+                        continue;
+                    }
                     let (cols, rows) = active_size(app);
                     match code {
                         KeyCode::Char('"') => app.split_active(Direction::Vertical, cols, rows / 2)?,
@@ -115,6 +133,12 @@ fn run(terminal: &mut RatatuiTerminal<CrosstermBackend<io::Stdout>>, app: &mut A
                         KeyCode::Char('&') => app.close_tab(),
                         KeyCode::Char(d @ '1'..='9') => app.select_tab(d as usize - '1' as usize),
                         KeyCode::Char('q') => app.should_quit = true,
+                        KeyCode::Char('/') => app.find = Some(Default::default()),
+                        KeyCode::Char('[') => app.jump_to_command(true),
+                        KeyCode::Char(']') => app.jump_to_command(false),
+                        KeyCode::Char('s') => app.broadcast = !app.broadcast && app.tab.panes().len() > 1,
+                        KeyCode::Char('P') => app.toggle_private_pane(),
+                        KeyCode::Char('u') => app.reopen_tab(cols, rows),
                         // Ctrl+B twice sends a real Ctrl+B to the shell.
                         KeyCode::Char('b') if mods.contains(KeyModifiers::CONTROL) => app.handle_key(UtKey::Char('b'), UtMods::ctrl()),
                         _ => {}
@@ -165,6 +189,41 @@ fn run(terminal: &mut RatatuiTerminal<CrosstermBackend<io::Stdout>>, app: &mut A
             _ => {}
         }
     }
+}
+
+fn side(code: KeyCode) -> Option<Side> {
+    Some(match code {
+        KeyCode::Left => Side::Left,
+        KeyCode::Right => Side::Right,
+        KeyCode::Up => Side::Up,
+        KeyCode::Down => Side::Down,
+        _ => return None,
+    })
+}
+
+/// A key while searching: letters change what's searched for, and the hit
+/// is shown by selecting it.
+fn search_key(app: &mut App, code: KeyCode) {
+    match code {
+        KeyCode::Esc => {
+            app.find = None;
+            app.clear_selection();
+            return;
+        }
+        KeyCode::Enter | KeyCode::Up => app.find_step(false),
+        KeyCode::Tab | KeyCode::Down => app.find_step(true),
+        KeyCode::Char(_) | KeyCode::Backspace => {
+            if let Some(find) = &mut app.find {
+                match code {
+                    KeyCode::Char(c) => find.query.push(c),
+                    _ => drop(find.query.pop()),
+                }
+            }
+            app.run_find();
+        }
+        _ => return,
+    }
+    app.select_find();
 }
 
 /// The active pane's current size, used as a new shell's starting size

@@ -15,11 +15,19 @@
 pkgname=zohara-terminal
 pkgver=0.1.0
 pkgrel=1
-pkgdesc="Universal terminal application for Arch-based Linux — real multiplexer, SSH, workflows, plugins"
+pkgdesc="Zohara's terminal: tabs, split panes, saved history and a check before risky commands"
 arch=('x86_64' 'aarch64')
 url="https://github.com/Zohaib8090/zohara-terminal"
 license=('MIT')
 depends=('gcc-libs' 'openssl' 'libxkbcommon' 'libxcb' 'libx11' 'mesa')
+optdepends=(
+  'openssh: SSH connections from the servers page'
+  'libnotify: a notification when a long command ends'
+  'wl-clipboard: middle-click paste and a self-clearing clipboard on Wayland'
+  'xclip: the same on X11'
+  'noto-fonts: Urdu and Arabic letters'
+  'pacman-contrib: the list of waiting updates'
+)
 makedepends=('rust' 'pkgconf')
 source=()
 sha256sums=()

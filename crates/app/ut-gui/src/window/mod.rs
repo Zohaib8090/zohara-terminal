@@ -78,6 +78,7 @@ pub struct GuiApp {
     history_locked: bool,
     pub(crate) question: Option<Question>,
     quitting: bool,
+    saved: bool,
     notice: Option<(String, Instant)>,
     notifier: ut_notify::NotificationCenter<desktop::Desktop>,
     pub(crate) flash: Option<Instant>,
@@ -158,6 +159,7 @@ impl GuiApp {
             history_locked: false,
             question: None,
             quitting: false,
+            saved: false,
             notice: None,
             notifier: ut_notify::NotificationCenter::new(desktop::Desktop),
             flash: None,
@@ -472,6 +474,11 @@ impl eframe::App for GuiApp {
         [0.0; 4]
     }
 
+    /// The window's size is kept, but not which field had the keyboard.
+    fn persist_egui_memory(&self) -> bool {
+        false
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.dress_terminals();
         self.app.pump_all();
@@ -515,10 +522,14 @@ impl eframe::App for GuiApp {
 
         self.frames += 1;
         if self.quitting || self.app.should_quit {
-            self.save_tabs();
-            self.app.hang_up_all();
-            // The window's own close would ask again; everything is saved.
-            std::process::exit(0);
+            if !std::mem::replace(&mut self.saved, true) {
+                self.save_tabs();
+                self.app.hang_up_all();
+            }
+            self.quitting = true;
+            // A proper close, so the window's size is remembered.
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
         }
         self.watch(ctx);
         let wait = if self.demo.is_running() || self.app.is_waiting() {
