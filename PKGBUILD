@@ -51,6 +51,12 @@ package() {
 
   install -Dm644 packaging/zohara-terminal.desktop \
     "$pkgdir/usr/share/applications/zohara-terminal.desktop"
+  # Plasma reads the key for it (Meta+F12) from the second place.
+  install -Dm644 packaging/zohara-terminal-drop-down.desktop \
+    "$pkgdir/usr/share/applications/zohara-terminal-drop-down.desktop"
+  install -d "$pkgdir/usr/share/kglobalaccel"
+  ln -s ../applications/zohara-terminal-drop-down.desktop \
+    "$pkgdir/usr/share/kglobalaccel/zohara-terminal-drop-down.desktop"
 
   install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
   install -Dm644 docs/SPEC.md "$pkgdir/usr/share/doc/$pkgname/SPEC.md"

@@ -114,6 +114,9 @@ pub struct Profile {
     /// Name of the environment variable that holds the server's key. The key itself is never written to the settings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assistant_key_variable: Option<String>,
+    /// An icon in the desktop's tray; closing the window then only hides it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tray: Option<bool>,
     /// Load plugins from the plugins folder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plugins: Option<bool>,
@@ -176,6 +179,7 @@ impl Profile {
             assistant_address: self.assistant_address.clone().or_else(|| parent.assistant_address.clone()),
             assistant_model: self.assistant_model.clone().or_else(|| parent.assistant_model.clone()),
             assistant_key_variable: self.assistant_key_variable.clone().or_else(|| parent.assistant_key_variable.clone()),
+            tray: self.tray.or(parent.tray),
             plugins: self.plugins.or(parent.plugins),
             startup_commands,
         }

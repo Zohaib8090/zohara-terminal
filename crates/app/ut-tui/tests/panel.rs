@@ -6,7 +6,9 @@ use ut_tui::panel::{self, After};
 use ut_tui::App;
 
 fn type_text(app: &mut App, text: &str) {
-    text.chars().for_each(|c| drop(app.panel_key(Key::Char(c))));
+    for c in text.chars() {
+        app.panel_key(Key::Char(c));
+    }
 }
 
 #[test]

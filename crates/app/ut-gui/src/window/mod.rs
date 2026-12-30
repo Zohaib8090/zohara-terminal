@@ -16,6 +16,7 @@ use crate::frame;
 use crate::lang::{self, f, t};
 use crate::look::{self, c32};
 use crate::pages::{self, Do, Page};
+use crate::outside::{self, Ask, Tray};
 use crate::settings::SettingsState;
 use egui::{Rect, Vec2};
 use std::collections::HashMap;
@@ -78,6 +79,14 @@ pub struct GuiApp {
     history_locked: bool,
     pub(crate) question: Option<Question>,
     quitting: bool,
+    /// Asked for from outside the window: see `outside`.
+    asks: std::sync::mpsc::Receiver<Ask>,
+    ask: std::sync::mpsc::Sender<Ask>,
+    tray: Option<Tray>,
+    /// This window comes down from the top of the screen.
+    pub drop_down: bool,
+    placed: bool,
+    tray_tried: Option<bool>,
     textures: crate::paint::Textures,
     saved: bool,
     notice: Option<(String, Instant)>,
@@ -137,6 +146,7 @@ impl GuiApp {
         let given = folder.is_some();
         options.folder = folder.or(options.folder).or_else(|| std::env::current_dir().ok().filter(|d| d != std::path::Path::new("/")).map(|d| d.to_string_lossy().into_owned()));
         let app = App::with_options(100, 30, options)?;
+        let channel = std::sync::mpsc::channel();
         let mut gui = GuiApp {
             app,
             themes: load_themes(),
@@ -152,6 +162,12 @@ impl GuiApp {
             history_locked: false,
             question: None,
             quitting: false,
+            asks: channel.1,
+            ask: channel.0,
+            tray: None,
+            drop_down: false,
+            placed: false,
+            tray_tried: None,
             textures: Default::default(),
             saved: false,
             notice: None,
@@ -433,7 +449,11 @@ pub struct Window(Arc<Mutex<GuiApp>>);
 const UNSEEN: Duration = Duration::from_millis(400);
 
 impl Window {
-    pub fn new(app: GuiApp, ctx: &egui::Context) -> Window {
+    pub fn new(mut app: GuiApp, drop_down: Option<std::os::unix::net::UnixListener>, ctx: &egui::Context) -> Window {
+        if let Some(listener) = drop_down {
+            app.drop_down = true;
+            outside::listen(listener, app.ask.clone(), ctx.clone());
+        }
         let app = Arc::new(Mutex::new(app));
         let (shared, ctx) = (Arc::downgrade(&app), ctx.clone());
         std::thread::spawn(move || {
@@ -483,6 +503,7 @@ impl GuiApp {
     fn go_on_unseen(&mut self, ctx: &egui::Context) {
         self.app.pump_all();
         self.take_events(ctx);
+        self.answer_asks(ctx);
         if self.app.should_quit {
             // The last shell has ended, and no frame is coming to close
             // the window in the usual way.
@@ -491,15 +512,51 @@ impl GuiApp {
         }
     }
 
+    /// Hidden, not ended: its shells go on.
+    pub(crate) fn hide(&mut self, ctx: &egui::Context) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+    }
+
+    fn answer_asks(&mut self, ctx: &egui::Context) {
+        if self.settings.tray != self.tray.is_some() && !self.safe && self.tray_tried != Some(self.settings.tray) {
+            self.tray_tried = Some(self.settings.tray);
+            self.tray = self.settings.tray.then(|| Tray::new(self.ask.clone(), ctx)).flatten();
+        }
+        if self.drop_down && self.frames > 1 && !std::mem::replace(&mut self.placed, true) {
+            outside::show(ctx, Ask::Show, true);
+        }
+        while let Ok(ask) = self.asks.try_recv() {
+            match ask {
+                Ask::Toggle | Ask::Show => outside::show(ctx, ask, self.drop_down),
+                Ask::NewWindow => self.act(ctx, "new-window"),
+                Ask::Quit => {
+                    self.try_quit();
+                    if self.quitting {
+                        self.save_tabs();
+                        self.app.hang_up_all();
+                        std::process::exit(0);
+                    }
+                    // Something is still running: the window asks.
+                    outside::show(ctx, Ask::Show, self.drop_down);
+                }
+            }
+        }
+    }
+
     fn frame(&mut self, ctx: &egui::Context) {
         self.last_frame = Instant::now();
         self.dress_terminals();
         self.app.pump_all();
         self.take_events(ctx);
+        self.answer_asks(ctx);
         self.style(ctx);
 
         if ctx.input(|i| i.viewport().close_requested()) && !self.quitting {
-            self.try_quit();
+            if self.tray.is_some() || self.drop_down {
+                self.hide(ctx);
+            } else {
+                self.try_quit();
+            }
             if !self.quitting {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             }

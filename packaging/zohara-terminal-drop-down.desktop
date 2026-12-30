@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Drop-down terminal
+Comment=Show or hide a terminal at the top of the screen
+Exec=ut-gui --drop-down
+Icon=utilities-terminal
+Terminal=false
+Categories=System;TerminalEmulator;
+StartupNotify=false
+NoDisplay=true
+X-KDE-Shortcuts=Meta+F12

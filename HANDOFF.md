@@ -5,8 +5,10 @@ For whoever continues. Read this, then `README.md`, `.roadmap.md`, and
 
 ## Where things stand (2026-12-30)
 
-- **Branch:** `terminal-complete`, started from `terminal-basics`. Neither is
-  on `main`. A push to `main` publishes to the alpha channel by itself, so
+- **Branches:** `terminal-complete`, started from `terminal-basics`, is what's
+  offered for `main`. `terminal-extras` goes on from it with pictures, the
+  drop-down window, the tray icon, fenced-in plugins, and settings and
+  history in the text version. None is on `main`. A push to `main` publishes to the alpha channel by itself, so
   it waits for the owner's OK. Branches are named after the task.
 - **Done:** the owner asked for the whole roadmap and for Zohara's own window
   buttons. `.roadmap.md` lists what's in and what's left.

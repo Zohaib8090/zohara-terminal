@@ -10,11 +10,15 @@ Categories=System;TerminalEmulator;
 Keywords=shell;prompt;command;terminal;
 StartupNotify=true
 StartupWMClass=zohara-terminal
-Actions=new-window;safe;
+Actions=new-window;drop-down;safe;
 
 [Desktop Action new-window]
 Name=New window
 Exec=ut-gui
+
+[Desktop Action drop-down]
+Name=Drop-down window
+Exec=ut-gui --drop-down
 
 [Desktop Action safe]
 Name=Safe mode

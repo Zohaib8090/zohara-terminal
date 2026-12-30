@@ -75,6 +75,7 @@ pub struct SettingsState {
     pub allow_clipboard_write: bool,
     pub clear_clipboard_after: u32,
     pub keep_history: bool,
+    pub tray: bool,
     pub plugins: bool,
     // Notices
     pub bell_style: usize,
@@ -129,6 +130,7 @@ impl SettingsState {
             allow_clipboard_write: false,
             clear_clipboard_after: 0,
             keep_history: true,
+            tray: false,
             plugins: false,
             bell_style: 1, // visual
             notify_after: 20,
@@ -184,6 +186,7 @@ impl SettingsState {
         take(&mut self.allow_clipboard_write, p.allow_clipboard_write);
         take(&mut self.clear_clipboard_after, p.clear_clipboard_after);
         take(&mut self.keep_history, p.keep_history);
+        take(&mut self.tray, p.tray);
         take(&mut self.plugins, p.plugins);
         take(&mut self.bell_style, p.bell_style.map(bell_style_index));
         take(&mut self.notify_after, p.notify_after);
@@ -220,6 +223,7 @@ impl SettingsState {
         p.allow_clipboard_write = Some(self.allow_clipboard_write);
         p.clear_clipboard_after = Some(self.clear_clipboard_after);
         p.keep_history = Some(self.keep_history);
+        p.tray = Some(self.tray);
         p.plugins = Some(self.plugins);
         p.bell_style = Some(bell_style_from_index(self.bell_style));
         p.notify_after = Some(self.notify_after);

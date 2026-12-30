@@ -36,7 +36,9 @@ impl GuiApp {
             frame::drag_area(ui, bar);
             let mut close = false;
             frame::window_buttons(ui, bar, self.button_side, &self.theme, &mut close);
-            if close {
+            if close && (self.tray.is_some() || self.drop_down) {
+                self.hide(ctx);
+            } else if close {
                 self.try_quit();
             }
             let mut room = bar.shrink2(vec2(8.0, 0.0));

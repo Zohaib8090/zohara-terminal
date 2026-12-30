@@ -19,6 +19,7 @@ pub struct Settings {
     view: View,
     fonts: Option<Vec<String>>,
     shells: Option<Vec<String>>,
+    can_return: Option<bool>,
 }
 
 impl Settings {
@@ -94,6 +95,10 @@ impl Settings {
         c |= switch(ui, "Line with the folder at the bottom", &mut s.status_bar);
         c |= switch(ui, "Row of keys for touch screens", &mut s.key_bar);
         c |= switch(ui, "No animations or blinking", &mut s.reduced_motion);
+        // Asked once: it takes a round trip to the desktop.
+        if *self.can_return.get_or_insert_with(crate::outside::can_return) {
+            c |= switch(ui, "Icon in the tray; closing the window only hides it", &mut s.tray);
+        }
         (c, moving)
     }
 

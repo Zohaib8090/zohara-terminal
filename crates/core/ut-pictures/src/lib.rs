@@ -43,7 +43,7 @@ impl Picture {
         data.truncate(frame.buffer_size());
         let pixels = match frame.color_type {
             png::ColorType::Rgba => data,
-            png::ColorType::GrayscaleAlpha => data.chunks_exact(2).flat_map(|p| [p[0], p[0], p[0], p[1]]).collect(),
+            png::ColorType::GrayscaleAlpha => data.as_chunks::<2>().0.iter().flat_map(|p| [p[0], p[0], p[0], p[1]]).collect(),
             _ => return None,
         };
         Picture::new(width, height, pixels)
@@ -51,6 +51,6 @@ impl Picture {
 
     /// Read rows of red, green, blue.
     pub fn from_rgb(width: u32, height: u32, data: &[u8]) -> Option<Picture> {
-        Picture::new(width, height, data.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect())
+        Picture::new(width, height, data.as_chunks::<3>().0.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect())
     }
 }

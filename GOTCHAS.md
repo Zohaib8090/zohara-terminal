@@ -216,3 +216,23 @@ write `skip_global_compinit=1` to `.zshenv` in their empty home.
 `makepkg` puts `-flto` in `CFLAGS`, and the Rust linker then can't find
 `ring`'s C functions (`undefined symbol: ring_core_...`). The PKGBUILD has
 `options=('!lto')` for that; `cargo build` alone never shows it.
+
+## A hidden window on Wayland gets no frames
+
+`eframe` calls `update` only when it draws, and Wayland stops asking a
+minimized window to. Anything that must go on (reading shells' output,
+notifications, calls from the tray) also has to happen in
+`GuiApp::go_on_unseen`, which the waiting thread runs when frames stop.
+Xvfb never shows this. To test it, run KWin by itself:
+
+```sh
+cp $(command -v kwin_wayland) /tmp/kwin_wayland   # the copy loses its capability
+dbus-run-session bash -c '/tmp/kwin_wayland --virtual --socket wl-t --no-lockscreen & sleep 4
+  WAYLAND_DISPLAY=wl-t target/debug/ut-gui'
+```
+
+## `eframe` without its default features
+
+With `default-features = false`, list `wayland` and `x11` too. Without them
+it still runs, but the window has no app id (wrong icon) and the clipboard
+goes through XWayland.

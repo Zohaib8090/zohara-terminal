@@ -9,7 +9,7 @@ The full product vision is in [`docs/SPEC.md`](docs/SPEC.md).
 The workspace is layered, and dependencies only ever flow one direction:
 **core → services → plugins → app**. Nothing in `core` knows about a
 service; nothing in a service knows about a plugin. This is what keeps a
-33-crate workspace navigable instead of a dependency tangle.
+34-crate workspace navigable instead of a dependency tangle.
 
 ```
 crates/
@@ -18,6 +18,7 @@ crates/
 │   ├── ut-ansi        # ANSI/VT byte stream → typed AnsiEvents (vte-based, pure parsing)
 │   ├── ut-grid         # AnsiEvents → cell grid, cursor, scrollback, modes (Terminal)
 │   ├── ut-config        # typed profile/appearance schema: load, merge (inheritance), validate
+│   ├── ut-pictures        # pictures in the terminal: Sixel and kitty's protocol, decoded
 │   ├── ut-theme           # the terminal's colours: Zohara's, built-in ones, Konsole and kitty files
 │   ├── ut-bidi            # Urdu, Arabic and other right-to-left text in a grid of cells
 │   ├── ut-links           # addresses, files, commits and hosts in output, found so they can be clicked
@@ -144,6 +145,7 @@ cargo run -p ut-gui   # the same, in a real native OS window (eframe/egui). Same
 | Go to the pane beside, resize | Ctrl+B then an arrow, Ctrl+B then Ctrl+arrow |
 | New tab, next/previous tab | Ctrl+B then `c`, Ctrl+B then `n` / `p` |
 | Go to tab 1 to 9, close tab, reopen it | Ctrl+B then `1`..`9`, `&`, `u` |
+| The commands you ran, settings | Ctrl+B then `h`, Ctrl+B then `,` |
 | Search the text above | Ctrl+B then `/` |
 | Previous / next command | Ctrl+B then `[` / `]` |
 | Type into every pane, keep nothing typed here | Ctrl+B then `s`, Ctrl+B then `P` |
@@ -193,7 +195,7 @@ xvfb-run -a cargo run -p ut-gui -- --demo 'type:echo hello' --demo do:split-righ
 
 ```
 cargo build --workspace
-cargo test --workspace     # 500+ tests across 33 crates, all offline/hermetic
+cargo test --workspace     # 500+ tests across 34 crates, all offline/hermetic
 cargo clippy --workspace --all-targets
 ```
 
@@ -293,7 +295,8 @@ without needing a Rust toolchain at all.
   plain C strings, with a small tagged-string wire protocol for
   `PluginAction` — genuinely stable, at the cost of a dynamically-loaded
   plugin getting a narrower capability surface (no borrowed
-  `PluginContext`) than an in-process one. `ut-plugin-loader-fixture` is a
+  `PluginContext`) than an in-process one. That code runs in a second,
+  fenced-in process, never in the terminal's own. `ut-plugin-loader-fixture` is a
   real cdylib built against that ABI so the loader's tests prove an actual
   `dlopen`, not a mock.
 
@@ -306,6 +309,18 @@ password or key that `ut-secrets` recognises, and anything typed in a
 private pane or while the shell hides typing, are not kept. `ut-gui --safe`
 starts with default settings, no plugins and no history.
 
+## Drop-down window, tray and pictures
+
+`ut-gui --drop-down` opens a window at the top of the screen; starting it
+again hides or shows it. The package puts that on Meta+F12 in Plasma. The
+tray icon is in the settings; with it, closing the window only hides it.
+Programs like `chafa`, `img2sixel` and `kitten icat` can show pictures.
+
+A plugin loaded from a file runs in a process of its own that can read the
+system's libraries and nothing else: no files, network, other programs or
+environment (`ut-plugin-loader/src/fence.rs`). It needs Landlock and
+seccomp in the kernel, and isn't loaded without them.
+
 ## What's not here yet
 
 See [`.roadmap.md`](.roadmap.md) for the full list. The main gaps:
@@ -313,8 +328,7 @@ See [`.roadmap.md`](.roadmap.md) for the full list. The main gaps:
 - **Not tried on a real computer.** Everything was checked with tests and on
   a virtual screen: not on Plasma or Wayland, with a touch screen, with
   real pacman, systemd or snapshots, or with a screen reader.
-- No drop-down window and no tray icon.
-- `ut-tui` follows the desktop window's settings for shells and the safety
-  check, but has no settings page and keeps no history on disk.
-- A plugin loaded from a file is native code. Its signature is checked and
-  it can't run commands through the app, but nothing sandboxes it.
+- The drop-down window and the tray icon need X11 or Plasma. Other Wayland
+  desktops, Zohara's own session included, give a window no way to place
+  itself or come back.
+- `ut-tui` shares the settings and history, but can't show pictures.

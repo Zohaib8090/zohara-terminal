@@ -40,5 +40,6 @@ ut-plugin-ai = { path = "../../plugins/ai" }
 ut-plugin-package-manager = { path = "../../plugins/package-manager" }
 libc = "0.2"
 eframe = { version = "0.29", default-features = false, features = ["glow", "default_fonts", "persistence", "accesskit", "wayland", "x11"] }
+zbus = "4"
 egui = "0.29"
 image = { version = "0.25", default-features = false, features = ["png"] }

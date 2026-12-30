@@ -19,6 +19,7 @@ pub mod frame;
 pub mod lang;
 pub mod look;
 pub mod pages;
+pub mod outside;
 pub mod paint;
 pub mod settings;
 pub mod widgets;

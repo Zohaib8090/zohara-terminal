@@ -5,7 +5,7 @@ Instructions for Claude Code (or any agent) working in this repo.
 ## What this is
 
 Zohara Terminal: a universal terminal application for Arch-based Linux
-(spec in `docs/SPEC.md`). A 33-crate Rust workspace, layered
+(spec in `docs/SPEC.md`). A 34-crate Rust workspace, layered
 **core → services → plugins → app**, dependencies only ever flowing one
 direction. Two real front ends exist: `ut-tui` (ratatui, terminal-hosted)
 and `ut-gui` (eframe/egui, a real native OS window) — both are thin

@@ -3830,6 +3830,7 @@ dependencies = [
  "ut-theme",
  "ut-tui",
  "ut-ui",
+ "zbus",
 ]
 
 [[package]]
