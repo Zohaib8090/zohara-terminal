@@ -3475,6 +3475,7 @@ dependencies = [
  "ut-notify",
  "ut-palette",
  "ut-plugin-ai",
+ "ut-plugin-loader",
  "ut-plugin-package-manager",
  "ut-plugin-ssh",
  "ut-plugin-workflow",

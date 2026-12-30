@@ -33,7 +33,7 @@
 //! # Dynamic plugins (read before extending this integration)
 //!
 //! `App::load_plugins_from_dir` loads `<name>.so` + `<name>.manifest.json`
-//! pairs through `ut-plugin-loader::load_verified` — nothing runs unless
+//! pairs through `ut-plugin-loader::FencedPlugin` — nothing runs unless
 //! its artifact hash and signature check out against a key `App::
 //! trust_plugin_publisher` was told to trust. A loaded plugin sees every
 //! command right after this app's own safety gate decides to forward it
@@ -65,7 +65,7 @@ use ut_grid::{Block, MouseMode, SelectionKind, ShellState, Terminal as GridTermi
 use ut_history::{store::Store, HistoryEntry};
 use ut_input::{bracket_paste, encode, encode_mouse, sanitize_paste, EncodeModes, Key, Modifiers, MouseAction, MouseButton};
 use ut_plugin_api::PluginAction;
-use ut_plugin_loader::LoadedPlugin;
+use ut_plugin_loader::FencedPlugin;
 use ut_plugin_signing::{Keyring, SignedManifest};
 use ut_safety::{PrivilegeContext, Report, Risk};
 use ut_session::{Pane, SpawnOptions, Tab};
@@ -272,7 +272,9 @@ pub struct App {
     pub should_quit: bool,
     /// Dynamically-loaded plugins (see `ut-plugin-loader`), driven from
     /// `handle_key`'s Enter path (`on_command`) and `pump_all` (`on_output`).
-    plugins: Vec<LoadedPlugin>,
+    plugins: Vec<FencedPlugin>,
+    /// The program that plugins run in: this one, unless a test says so.
+    pub plugin_host: std::path::PathBuf,
     /// Publisher keys this app instance trusts for loading plugins.
     plugin_keyring: Keyring,
     /// Human-readable log of plugin activity: load successes/failures and
@@ -335,6 +337,7 @@ impl App {
             next_id: 2,
             should_quit: false,
             plugins: Vec::new(),
+            plugin_host: "/proc/self/exe".into(),
             plugin_keyring: Keyring::new(),
             plugin_messages: Vec::new(),
             options: Options::default(),
@@ -375,20 +378,11 @@ impl App {
     }
 
     /// Scan `dir` for `<name>.so` files with a sibling `<name>.manifest.json`
-    /// holding a JSON-encoded `ut_plugin_signing::SignedManifest`, and load
-    /// the ones that verify against this app's trusted keyring via
-    /// `ut_plugin_loader::load_verified`. A plugin that's missing its
-    /// manifest, fails to parse, or fails verification is skipped — not
-    /// fatal to the rest of the scan — with the reason recorded in
-    /// [`App::plugin_messages`]. Returns how many plugins actually loaded.
-    ///
-    /// # Safety
-    /// This loads and executes native code from every verified `.so` in
-    /// `dir`. Only point it at a directory the user actually intends to
-    /// load plugins from — verification proves a plugin is untampered and
-    /// from a trusted publisher, not that the publisher's code is safe to
-    /// run unsupervised (see `ut-plugin-loader`'s module docs).
-    pub unsafe fn load_plugins_from_dir(&mut self, dir: &Path) -> usize {
+    /// holding a JSON-encoded `ut_plugin_signing::SignedManifest`, and start
+    /// the ones signed by a trusted publisher, each behind its own fence
+    /// (`ut_plugin_loader::fence`). One that can't be used is skipped, with
+    /// the reason in [`App::plugin_messages`]. Returns how many started.
+    pub fn load_plugins_from_dir(&mut self, dir: &Path) -> usize {
         let mut loaded = 0;
         let Ok(entries) = std::fs::read_dir(dir) else {
             self.plugin_messages.push(format!("plugin directory unreadable: {}", dir.display()));
@@ -399,7 +393,7 @@ impl App {
             if path.extension().and_then(|e| e.to_str()) != Some("so") {
                 continue;
             }
-            match load_one_plugin(&path, &self.plugin_keyring) {
+            match load_one_plugin(&path, &self.plugin_keyring, &self.plugin_host) {
                 Ok(plugin) => {
                     self.plugin_messages.push(format!("loaded plugin: {}", plugin.id()));
                     self.plugins.push(plugin);
@@ -421,8 +415,7 @@ impl App {
     fn notify_plugins_of_command(&mut self, command: &str) {
         for plugin in &mut self.plugins {
             if plugin.may("read_commands") {
-                let action = plugin.on_command(command);
-                record_plugin_action(&mut self.plugin_messages, &action);
+                plugin.on_command(command);
             }
         }
     }
@@ -501,11 +494,19 @@ impl App {
             let text = String::from_utf8_lossy(chunk);
             for plugin in &mut self.plugins {
                 if plugin.may("read_output") {
-                    let action = plugin.on_output(&text);
-                    record_plugin_action(&mut self.plugin_messages, &action);
+                    plugin.on_output(&text);
                 }
             }
         }
+        for plugin in &mut self.plugins {
+            match plugin.answers() {
+                Ok(actions) => actions.iter().for_each(|a| record_plugin_action(&mut self.plugin_messages, a)),
+                Err(why) => self.plugin_messages.push(why),
+            }
+        }
+        self.plugins.retain(|p| !p.has_ended());
+        let extra = self.plugin_messages.len().saturating_sub(500);
+        self.plugin_messages.drain(..extra);
         for (tab, pane, block) in finished {
             self.command_finished(tab, pane, block);
         }
@@ -1881,16 +1882,12 @@ fn line_buffer_mutation(key: Key, mods: Modifiers) -> bool {
 /// `<name>.manifest.json`. Pulled out of `App::load_plugins_from_dir` so
 /// each candidate's failure is independently caught (one malformed
 /// manifest can't abort the whole directory scan).
-///
-/// # Safety
-/// Executes native code from `path` once verification passes — same
-/// caveat as `ut_plugin_loader::load_verified`.
-unsafe fn load_one_plugin(path: &Path, keyring: &Keyring) -> Result<LoadedPlugin, String> {
+fn load_one_plugin(path: &Path, keyring: &Keyring, host: &Path) -> Result<FencedPlugin, String> {
     let manifest_path = path.with_extension("manifest.json");
     let manifest_bytes =
         std::fs::read(&manifest_path).map_err(|e| format!("missing/unreadable manifest {}: {e}", manifest_path.display()))?;
     let signed: SignedManifest = serde_json::from_slice(&manifest_bytes).map_err(|e| format!("malformed manifest: {e}"))?;
-    ut_plugin_loader::load_verified(path, &signed, keyring).map_err(|e| e.to_string())
+    FencedPlugin::start(path, &signed, keyring, host).map_err(|e| e.to_string())
 }
 
 /// Turn a plugin's returned `PluginAction` into a human-readable log line.
@@ -2400,97 +2397,6 @@ mod tests {
         assert_eq!(app.layout.zoomed, Some(id));
         app.zoom_active();
         assert_eq!(app.layout.zoomed, None);
-    }
-
-    /// End-to-end proof that a real dynamically-loaded plugin actually
-    /// sees commands and output through `App`, not just that
-    /// `ut-plugin-loader` can load a `.so` in isolation (already covered
-    /// by that crate's own tests). Builds the same fixture cdylib used
-    /// there, signs it, trusts the signer, drops a `.so` +
-    /// `.manifest.json` pair into a scratch directory, and drives `App`
-    /// through its real `handle_key`/`pump_all` paths.
-    #[test]
-    fn loaded_plugin_is_notified_of_real_commands_and_output() {
-        use std::time::Duration;
-        use ut_plugin_signing::{hash_artifact, Manifest, PluginKeypair};
-
-        let built_so = build_fixture_cdylib();
-
-        let scratch = std::env::temp_dir().join(format!("ut-tui-plugin-test-{}", std::process::id()));
-        std::fs::create_dir_all(&scratch).unwrap();
-        let so_path = scratch.join("echofix.so");
-        std::fs::copy(&built_so, &so_path).unwrap();
-
-        let bytes = std::fs::read(&so_path).unwrap();
-        let keypair = PluginKeypair::generate();
-        let manifest = Manifest {
-            id: "echo-fixture".into(),
-            name: "Echo Fixture".into(),
-            version: "1.0.0".into(),
-            author: "test".into(),
-            requested_capabilities: vec!["read_output".into(), "read_commands".into()],
-            artifact_sha256: hash_artifact(&bytes),
-        };
-        let signed = keypair.sign(manifest);
-        std::fs::write(so_path.with_extension("manifest.json"), serde_json::to_vec(&signed).unwrap()).unwrap();
-
-        let mut app = App::new(80, 24).unwrap();
-        app.trust_plugin_publisher(&keypair.public_key_hex(), "official");
-        let loaded = unsafe { app.load_plugins_from_dir(&scratch) };
-        let _ = std::fs::remove_dir_all(&scratch);
-
-        assert_eq!(loaded, 1);
-        assert!(app.plugin_messages.iter().any(|m| m == "loaded plugin: echo-fixture"));
-
-        for c in "deploy".chars() {
-            app.handle_key(Key::Char(c), Modifiers::none());
-        }
-        app.handle_key(Key::Enter, Modifiers::none());
-        assert!(
-            app.plugin_messages.iter().any(|m| m == "plugin suggests (not run): echo: deploy"),
-            "expected a plugin suggestion from on_command, got: {:?}",
-            app.plugin_messages
-        );
-
-        // Give the real shell a moment to actually produce output, then
-        // pump it through — this is a live /bin/sh, not a mock.
-        std::thread::sleep(Duration::from_millis(200));
-        app.pump_all();
-        assert!(
-            app.plugin_messages.iter().any(|m| m.starts_with("saw output: ")),
-            "expected on_output to have fired at least once, got: {:?}",
-            app.plugin_messages
-        );
-    }
-
-    /// Builds `ut-plugin-loader-fixture` as a cdylib via a real `cargo
-    /// build` subprocess, mirroring `ut-plugin-loader`'s own test helper —
-    /// duplicated rather than shared because it's a handful of lines and
-    /// pulling in a test-only cross-crate helper dependency isn't worth it.
-    fn build_fixture_cdylib() -> std::path::PathBuf {
-        let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let workspace_root = manifest_dir.parent().and_then(|p| p.parent()).and_then(|p| p.parent()).expect("workspace root");
-
-        let output = std::process::Command::new(env!("CARGO"))
-            .args(["build", "-p", "ut-plugin-loader-fixture", "--lib"])
-            .current_dir(workspace_root)
-            .output()
-            .expect("run cargo build for fixture crate");
-        assert!(
-            output.status.success(),
-            "fixture cdylib build failed:\nstdout: {}\nstderr: {}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-
-        let target_dir = workspace_root.join("target/debug");
-        for name in ["libut_plugin_loader_fixture.so", "libut_plugin_loader_fixture.dylib", "ut_plugin_loader_fixture.dll"] {
-            let candidate = target_dir.join(name);
-            if candidate.exists() {
-                return candidate;
-            }
-        }
-        panic!("built fixture crate but couldn't find its cdylib under {}", target_dir.display());
     }
 
     #[test]

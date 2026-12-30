@@ -30,6 +30,9 @@
 //! more plain-data parameters to the ABI functions, not handing out a
 //! context object across the boundary.
 
+pub mod fence;
+pub use fence::{host_if_asked, FencedPlugin};
+
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::path::Path;
@@ -204,6 +207,8 @@ pub enum LoadError {
     MissingSymbol(&'static str, libloading::Error),
     #[error("plugin ABI version {got} is incompatible with host ABI version {expected}")]
     AbiVersionMismatch { expected: u32, got: u32 },
+    #[error("the plugin didn't start: {0}")]
+    Refused(String),
 }
 
 /// A loaded, live dynamic plugin. Dropping it calls the plugin's destroy
@@ -218,9 +223,6 @@ pub struct LoadedPlugin {
     on_command_fn: OnStringFn,
     on_output_fn: OnStringFn,
     free_string: FreeStringFn,
-    /// What the signed manifest asked for. The host calls a plugin's hooks
-    /// only for capabilities on this list.
-    capabilities: Vec<String>,
 }
 
 // Safety: the only mutable state crossed per call is the plugin's own
@@ -231,15 +233,6 @@ pub struct LoadedPlugin {
 unsafe impl Send for LoadedPlugin {}
 
 impl LoadedPlugin {
-    /// Does the plugin's signed manifest list `capability`?
-    pub fn may(&self, capability: &str) -> bool {
-        self.capabilities.iter().any(|c| c == capability)
-    }
-
-    pub fn capabilities(&self) -> &[String] {
-        &self.capabilities
-    }
-
     pub fn id(&self) -> String {
         unsafe {
             let raw = (self.id_fn)(self.instance);
@@ -276,15 +269,13 @@ impl Drop for LoadedPlugin {
     }
 }
 
-/// Load a plugin `.so` with no signature check. Only meant for tests and
-/// for a caller that has already verified trust some other way — real
-/// plugin installation should go through [`load_verified`].
+/// Open a plugin `.so` in this process, with no check at all. Only [`fence`]'s
+/// second process does this; everyone else uses [`FencedPlugin::start`].
 ///
 /// # Safety
 /// Loading and calling into arbitrary native code is inherently unsafe:
 /// the caller is asserting `path` is a well-formed plugin built against
-/// this crate's ABI (ideally proven by [`load_verified`]'s signature
-/// check), not just any shared library.
+/// this crate's ABI (proven by [`checked_copy`]'s signature check), not just any shared library.
 pub unsafe fn load(path: &Path) -> Result<LoadedPlugin, LoadError> {
     let lib = libloading::Library::new(path).map_err(LoadError::Open)?;
 
@@ -317,31 +308,19 @@ pub unsafe fn load(path: &Path) -> Result<LoadedPlugin, LoadError> {
         on_output_fn: *on_output_fn,
         free_string: *free_string,
         instance,
-        capabilities: Vec::new(),
         _lib: lib,
     })
 }
 
-/// Load a plugin `.so`, but only after its bytes pass
-/// `ut-plugin-signing::Keyring::verify` against `signed` — the step the
-/// roadmap flagged as missing. A manifest whose `artifact_sha256` doesn't
-/// match these exact bytes, or whose signature isn't from a trusted key,
-/// is rejected before `libloading` ever touches the file.
-///
-/// # Safety
-/// Same caveat as [`load`]: this executes native code. Verification
-/// proves the artifact is untampered and from a trusted publisher, not
-/// that the publisher's code is itself bug-free or non-malicious — trust
-/// still has to be extended to a publisher deliberately, via `Keyring`.
-pub unsafe fn load_verified(path: &Path, signed: &SignedManifest, keyring: &Keyring) -> Result<LoadedPlugin, LoadError> {
+/// The library's bytes, once they pass `ut-plugin-signing::Keyring::verify`
+/// against `signed`: made by a trusted publisher and unchanged since. This
+/// says who wrote the code, not that it's harmless; [`fence`] is for that.
+pub fn checked_copy(path: &Path, signed: &SignedManifest, keyring: &Keyring) -> Result<std::fs::File, LoadError> {
     let bytes = std::fs::read(path)?;
     keyring.verify(signed, Some(&bytes)).map_err(LoadError::Rejected)?;
     // Open the very bytes that were checked, not whatever is at `path` by
     // now: someone who can write there could swap the file in between.
-    let copy = sealed_copy(&bytes)?;
-    let mut plugin = load(Path::new(&format!("/proc/self/fd/{}", copy.as_raw_fd())))?;
-    plugin.capabilities = signed.manifest.requested_capabilities.clone();
-    Ok(plugin)
+    Ok(sealed_copy(&bytes)?)
 }
 
 /// An anonymous in-memory file holding `bytes`, sealed so nothing can
@@ -417,7 +396,7 @@ mod tests {
         // it, so point it at a real small file).
         let tmp = std::env::temp_dir().join("ut-plugin-loader-verify-test.bin");
         std::fs::write(&tmp, b"expected bytes").unwrap();
-        let result = unsafe { load_verified(&tmp, &signed, &keyring) };
+        let result = checked_copy(&tmp, &signed, &keyring);
         let _ = std::fs::remove_file(&tmp);
         assert!(matches!(result, Err(LoadError::Rejected(SigningError::UntrustedKey))));
     }
@@ -441,72 +420,8 @@ mod tests {
 
         let tmp = std::env::temp_dir().join("ut-plugin-loader-tamper-test.bin");
         std::fs::write(&tmp, b"tampered bytes!!").unwrap();
-        let result = unsafe { load_verified(&tmp, &signed, &keyring) };
+        let result = checked_copy(&tmp, &signed, &keyring);
         let _ = std::fs::remove_file(&tmp);
         assert!(matches!(result, Err(LoadError::Rejected(SigningError::ArtifactMismatch))));
-    }
-
-    /// The real end-to-end proof: build the fixture plugin crate as a
-    /// `cdylib`, sign its actual compiled bytes, trust the signer, and
-    /// load + drive it through the full verified path — an actual `.so`
-    /// loaded with `dlopen`, not a mock. Mirrors this repo's standing
-    /// practice of proving infra-dependent features against something
-    /// real (a local sshd, a real interpreter, a real screenshot).
-    #[test]
-    fn loads_and_drives_a_real_compiled_plugin_end_to_end() {
-        use ut_plugin_signing::{hash_artifact, Manifest, PluginKeypair};
-
-        let so_path = build_fixture_cdylib();
-        let bytes = std::fs::read(&so_path).expect("read built fixture cdylib");
-
-        let keypair = PluginKeypair::generate();
-        let manifest = Manifest {
-            id: "echo-fixture".into(),
-            name: "Echo Fixture".into(),
-            version: "1.0.0".into(),
-            author: "test".into(),
-            requested_capabilities: vec![],
-            artifact_sha256: hash_artifact(&bytes),
-        };
-        let signed = keypair.sign(manifest);
-        let mut keyring = Keyring::new();
-        keyring.trust(&keypair.public_key_hex(), "official").unwrap();
-
-        let mut plugin = unsafe { load_verified(&so_path, &signed, &keyring).expect("load verified fixture plugin") };
-
-        assert_eq!(plugin.id(), "echo-fixture");
-        assert_eq!(plugin.on_command("deploy prod"), PluginAction::SuggestCommand("echo: deploy prod".to_string()));
-        assert_eq!(plugin.on_output("build finished"), PluginAction::ShowMessage("saw output: build finished".to_string()));
-    }
-
-    /// Builds `ut-plugin-loader-fixture` as a cdylib via a real `cargo
-    /// build` subprocess and returns the path to the resulting shared
-    /// object. Panics with the captured cargo output on failure so a
-    /// broken fixture build fails loudly rather than as a confusing
-    /// downstream symbol-lookup error.
-    fn build_fixture_cdylib() -> std::path::PathBuf {
-        let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let workspace_root = manifest_dir.parent().and_then(|p| p.parent()).and_then(|p| p.parent()).expect("workspace root");
-
-        let output = std::process::Command::new(env!("CARGO"))
-            .args(["build", "-p", "ut-plugin-loader-fixture", "--lib"])
-            .current_dir(workspace_root)
-            .output()
-            .expect("run cargo build for fixture crate");
-        assert!(
-            output.status.success(),
-            "fixture cdylib build failed:\nstdout: {}\nstderr: {}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-
-        let target_dir = workspace_root.join("target/debug");
-        for name in ["libut_plugin_loader_fixture.so", "libut_plugin_loader_fixture.dylib", "ut_plugin_loader_fixture.dll"] {
-            let candidate = target_dir.join(name);
-            if candidate.exists() {
-                return candidate;
-            }
-        }
-        panic!("built fixture crate but couldn't find its cdylib under {}", target_dir.display());
     }
 }

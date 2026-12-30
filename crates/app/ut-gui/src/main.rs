@@ -17,6 +17,7 @@ For checking the window without a person (see window/demo.rs):
     --picture FILE    then save a picture of the window and end";
 
 fn main() -> eframe::Result<()> {
+    ut_plugin_loader::host_if_asked();
     let mut folder = None;
     let mut safe = false;
     let mut steps = Vec::new();

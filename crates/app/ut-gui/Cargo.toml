@@ -15,6 +15,7 @@ path = "src/lib.rs"
 
 [dependencies]
 ut-tui = { path = "../ut-tui" }
+ut-plugin-loader = { path = "../../plugins/ut-plugin-loader" }
 ut-grid = { path = "../../core/ut-grid" }
 ut-ui = { path = "../ut-ui" }
 ut-input = { path = "../ut-input" }

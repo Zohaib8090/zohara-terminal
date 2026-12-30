@@ -45,6 +45,7 @@ use ut_tui::{App, MouseInput, MouseKind, Options};
 use ut_ui::{Direction, Rect as URect, Side};
 
 fn main() -> io::Result<()> {
+    ut_plugin_loader::host_if_asked();
     let allow_osc52 = std::env::args().any(|a| a == "--allow-osc52");
     let (cols, rows) = crossterm::terminal::size().unwrap_or((80, 24));
     let (settings, broken) = ut_profile::ProfileService::load_or_recover(ut_profile::config_path());

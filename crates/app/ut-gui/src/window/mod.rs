@@ -221,9 +221,7 @@ impl GuiApp {
         }
         let folder = desktop::config_dir().join("plugins");
         if folder.is_dir() {
-            // SAFETY: the user turned plugins on, and the loader only opens
-            // libraries signed by a publisher from the user's own list.
-            let n = unsafe { self.app.load_plugins_from_dir(&folder) };
+            let n = self.app.load_plugins_from_dir(&folder);
             self.say(f("{} plugins loaded", &[&n.to_string()]));
         }
     }
