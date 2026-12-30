@@ -309,6 +309,12 @@ impl GuiApp {
         let several = rects.len() > 1;
         let blink_on = self.settings.reduced_motion || self.demo.is_running() || (ui.input(|i| i.time) / 0.53) as i64 % 2 == 0;
         self.pane_text.clear();
+        // Scrolled out of view for a while: the card's memory is given back.
+        let now = ui.input(|i| i.time);
+        self.textures.retain(|_, (_, seen)| now - *seen < 20.0);
+        let ppp = ctx.pixels_per_point();
+        let pixels = ((self.cell.x * ppp).round() as u16, (self.cell.y * ppp).round() as u16);
+        self.app.set_cell_pixels(pixels);
         for (pane, r) in &rects {
             let outer = Rect::from_min_size(area.min + vec2(r.x, r.y), vec2(r.w, r.h));
             let mut inner = Rect::from_min_max(outer.min + vec2(GUTTER, PAD.y), outer.max - vec2(PAD.x + 6.0, PAD.y));
@@ -391,6 +397,7 @@ impl GuiApp {
             link,
         };
         paint::terminal(&painter, inner.min, terminal, &look);
+        paint::pictures(&painter, inner.min, terminal, self.cell, &mut self.textures);
         // Which pane has the keyboard, only when there's a choice.
         if several && active {
             painter.hline(outer.x_range(), outer.top() + 1.0, Stroke::new(2.0_f32, c32(self.theme.accent)));

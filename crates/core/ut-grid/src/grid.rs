@@ -70,23 +70,25 @@ pub struct Cell {
     /// emoji). A wide character's second column is a zero-width placeholder
     /// cell with `width == 0` so the grid stays rectangular.
     pub width: u8,
+    /// The part of a picture this cell shows instead of text.
+    pub picture: Option<crate::Piece>,
 }
 
 impl Cell {
     pub fn blank() -> Self {
-        Cell { text: " ".to_string(), style: Style::default(), width: 1 }
+        Cell { text: " ".to_string(), style: Style::default(), width: 1, picture: None }
     }
 
     pub fn blank_with_style(style: Style) -> Self {
-        Cell { text: " ".to_string(), style, width: 1 }
+        Cell { text: " ".to_string(), style, width: 1, picture: None }
     }
 
     pub fn placeholder(style: Style) -> Self {
-        Cell { text: String::new(), style, width: 0 }
+        Cell { text: String::new(), style, width: 0, picture: None }
     }
 
     pub fn is_blank(&self) -> bool {
-        self.text == " " && self.width == 1
+        self.text == " " && self.width == 1 && self.picture.is_none()
     }
 }
 
@@ -364,6 +366,11 @@ impl Grid {
             physical.push((row, self.info[r]));
         }
         let cursor_phys = sb_len + cur_row;
+        // A picture in a narrower window is cut: wrapped around, its rows
+        // would come apart.
+        for (row, _) in physical.iter_mut().filter(|(row, _)| row.len() > new_cols && row.iter().any(|c| c.picture.is_some())) {
+            row.truncate(new_cols);
+        }
 
         // 2. Re-wrap if the width changed.
         let (rows_out, (cursor_r, cursor_c, pending)) = if new_cols == old_cols {

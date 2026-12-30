@@ -723,6 +723,12 @@ impl App {
         self.tab.panes().iter().chain(self.parked.iter().flat_map(|s| s.tab.panes())).for_each(Pane::hangup);
     }
 
+    /// See `Pane::set_cell_pixels`.
+    pub fn set_cell_pixels(&mut self, size: (u16, u16)) {
+        let parked = self.parked.iter_mut().flat_map(|s| s.tab.panes_mut().iter_mut());
+        self.tab.panes_mut().iter_mut().chain(parked).for_each(|p| drop(p.set_cell_pixels(size)));
+    }
+
     /// Every pane in every tab.
     pub fn for_each_terminal(&mut self, mut f: impl FnMut(&mut GridTerminal)) {
         let parked = self.parked.iter_mut().flat_map(|s| s.tab.panes_mut().iter_mut());

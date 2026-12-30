@@ -7,4 +7,5 @@ license.workspace = true
 
 [dependencies]
 ut-ansi = { path = "../ut-ansi" }
+ut-pictures = { path = "../ut-pictures" }
 unicode-width = "0.2"

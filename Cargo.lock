@@ -3455,6 +3455,7 @@ version = "0.1.0"
 dependencies = [
  "unicode-width 0.2.0",
  "ut-ansi",
+ "ut-pictures",
 ]
 
 [[package]]
@@ -3474,6 +3475,7 @@ dependencies = [
  "ut-links",
  "ut-notify",
  "ut-palette",
+ "ut-pictures",
  "ut-plugin-ai",
  "ut-plugin-loader",
  "ut-plugin-package-manager",
@@ -3512,6 +3514,14 @@ version = "0.1.0"
 [[package]]
 name = "ut-palette"
 version = "0.1.0"
+
+[[package]]
+name = "ut-pictures"
+version = "0.1.0"
+dependencies = [
+ "miniz_oxide 0.8.9",
+ "png",
+]
 
 [[package]]
 name = "ut-plugin-ai"

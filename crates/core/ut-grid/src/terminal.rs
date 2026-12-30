@@ -116,6 +116,7 @@ pub struct Terminal {
     /// pick a light or dark look.
     pub default_colors: ((u8, u8, u8), (u8, u8, u8)),
     default_cursor: (CursorShape, bool),
+    pub(crate) pictures: crate::pictures::Pictures,
 }
 
 /// What a selection snaps to while it's dragged out.
@@ -198,6 +199,7 @@ impl Terminal {
             input_start: None,
             replies: Vec::new(),
             default_cursor: (CursorShape::default(), true),
+            pictures: Default::default(),
             default_colors: ((228, 228, 231), (20, 20, 23)),
         }
     }
@@ -223,7 +225,7 @@ impl Terminal {
 
     /// Queue an answer. A program that floods questions and never reads
     /// can't grow this without end.
-    fn reply(&mut self, text: &str) {
+    pub(crate) fn reply(&mut self, text: &str) {
         if self.replies.len() < 4096 {
             self.replies.extend_from_slice(text.as_bytes());
         }
@@ -255,10 +257,14 @@ impl Terminal {
             AnsiEvent::Csi(csi) => self.csi_dispatch(csi),
             AnsiEvent::Esc { intermediates, byte, .. } => self.esc_dispatch(intermediates, *byte),
             AnsiEvent::Osc(osc) => self.osc_dispatch(osc),
-            AnsiEvent::DcsHook(_) | AnsiEvent::DcsPut(_) | AnsiEvent::DcsUnhook => {
-                // Device control strings (e.g. Sixel, terminfo queries) are
-                // recognized by ut-ansi but not interpreted here yet.
+            // Of the device control strings only Sixel is understood.
+            AnsiEvent::DcsHook(h) if h.action == 'q' && h.intermediates.is_empty() => {
+                self.sixel_begin(h.params.get(1).and_then(|p| p.first().copied()).unwrap_or(0));
             }
+            AnsiEvent::DcsHook(_) => {}
+            AnsiEvent::DcsPut(byte) => self.sixel_put(*byte),
+            AnsiEvent::DcsUnhook => self.sixel_end(),
+            AnsiEvent::Application(data) => self.application_command(data),
         }
     }
 
@@ -266,7 +272,7 @@ impl Terminal {
         if self.using_alternate { &self.alternate } else { &self.primary }
     }
 
-    fn grid_mut(&mut self) -> &mut Grid {
+    pub(crate) fn grid_mut(&mut self) -> &mut Grid {
         if self.using_alternate { &mut self.alternate } else { &mut self.primary }
     }
 
@@ -629,7 +635,7 @@ impl Terminal {
         self.wrap_pending = false;
     }
 
-    fn newline(&mut self) {
+    pub(crate) fn newline(&mut self) {
         if self.cursor_row == self.scroll_bottom {
             let (top, bottom) = (self.scroll_top, self.scroll_bottom);
             let style = self.style;
@@ -688,7 +694,7 @@ impl Terminal {
         let style = Style { link: self.link, ..self.style };
         let col = self.cursor_col;
         let row = self.cursor_row;
-        self.grid_mut().set(col, row, Cell { text: ch.to_string(), style, width });
+        self.grid_mut().set(col, row, Cell { text: ch.to_string(), style, width, picture: None });
         if width == 2 && col + 1 < cols {
             self.grid_mut().set(col + 1, row, Cell::placeholder(style));
         }
@@ -1023,7 +1029,22 @@ impl Terminal {
     fn answer(&mut self, csi: &CsiEvent) {
         let kind = csi.intermediates.first().copied();
         match (csi.action, kind) {
-            ('c', None) if csi.param_or(0, 0) == 0 => self.reply("\x1b[?62;22c"),
+            ('c', None) if csi.param_or(0, 0) == 0 => self.reply(if self.cell_pixels().is_some() { "\x1b[?62;4;22c" } else { "\x1b[?62;22c" }),
+            ('t', None) => {
+                let (cols, rows) = (self.cols(), self.rows());
+                match (csi.param_or(0, 0), self.cell_pixels()) {
+                    (14, Some((w, h))) => self.reply(&format!("\x1b[4;{};{}t", rows * usize::from(h), cols * usize::from(w))),
+                    (16, Some((w, h))) => self.reply(&format!("\x1b[6;{h};{w}t")),
+                    (18, _) => self.reply(&format!("\x1b[8;{rows};{cols}t")),
+                    _ => {}
+                }
+            }
+            // How many colours and how large a Sixel picture may be.
+            ('S', Some(b'?')) if self.cell_pixels().is_some() => match csi.param_or(0, 0) {
+                1 => self.reply("\x1b[?1;0;1024S"),
+                2 => self.reply("\x1b[?2;0;4096;4096S"),
+                _ => {}
+            },
             ('c', Some(b'>')) => self.reply("\x1b[>1;10;0c"),
             ('n', None) => match csi.param_or(0, 0) {
                 5 => self.reply("\x1b[0n"),
@@ -1065,7 +1086,7 @@ impl Terminal {
         // switches and the cursor shape are handled below.
         let marked = csi.intermediates.iter().any(|b| matches!(b, b'>' | b'<' | b'=' | b'$'));
         let private_other = csi.is_private() && !matches!(action, 'h' | 'l' | 'J' | 'K');
-        if marked || private_other || matches!(action, 'c' | 'n') {
+        if marked || private_other || matches!(action, 'c' | 'n' | 't') {
             self.answer(csi);
             return;
         }
@@ -1200,9 +1221,11 @@ impl Terminal {
                 let (cols, rows) = (self.cols(), self.rows());
                 let (limit, colors, blocks) = (self.primary.scrollback_limit, self.default_colors, std::mem::take(&mut self.blocks));
                 let cursor = self.default_cursor;
+                let cell = self.pictures.cell;
                 *self = Terminal::new(cols, rows);
                 self.primary.scrollback_limit = limit;
                 self.default_colors = colors;
+                self.pictures.cell = cell;
                 self.default_cursor = cursor;
                 (self.cursor_shape, self.cursor_blink) = cursor;
                 self.blocks = blocks;

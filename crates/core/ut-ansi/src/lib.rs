@@ -100,13 +100,32 @@ pub enum AnsiEvent {
     DcsHook(DcsHookEvent),
     DcsPut(u8),
     DcsUnhook,
+    /// What stood between `ESC _` and `ESC \`, e.g. a picture in kitty's
+    /// protocol. `vte` leaves these out, so [`AnsiParser`] reads them.
+    Application(Vec<u8>),
 }
 
 /// Parses raw bytes into a stream of [`AnsiEvent`]s.
 pub struct AnsiParser {
     inner: Parser,
     sink: EventSink,
+    application: Application,
 }
+
+/// How far into an application command the stream is.
+#[derive(Default)]
+enum Application {
+    #[default]
+    None,
+    Escape,
+    Inside(Vec<u8>),
+    /// An escape inside: the end, if a backslash follows.
+    Ending(Vec<u8>),
+}
+
+/// Longer application commands are dropped. Kitty's come in pieces of 4096,
+/// but some programs send a picture whole.
+const LONGEST_APPLICATION: usize = 32 * 1024 * 1024;
 
 #[derive(Default)]
 struct EventSink {
@@ -121,13 +140,41 @@ impl Default for AnsiParser {
 
 impl AnsiParser {
     pub fn new() -> Self {
-        AnsiParser { inner: Parser::new(), sink: EventSink::default() }
+        AnsiParser { inner: Parser::new(), sink: EventSink::default(), application: Application::None }
     }
 
     /// Feed a chunk of bytes (as read from a PTY) and get back the events it produced.
     pub fn feed(&mut self, bytes: &[u8]) -> Vec<AnsiEvent> {
         for &b in bytes {
-            self.inner.advance(&mut self.sink, b);
+            self.application = match std::mem::take(&mut self.application) {
+                Application::Inside(data) if b == 0x1b => Application::Ending(data),
+                // Cancel and substitute end any sequence.
+                Application::Inside(_) if b == 0x18 || b == 0x1a => Application::None,
+                Application::Inside(mut data) => {
+                    if data.len() < LONGEST_APPLICATION {
+                        data.push(b);
+                    }
+                    Application::Inside(data)
+                }
+                Application::Ending(data) => {
+                    // `vte` has been skipping since the start; the escape
+                    // ends that, as it does here.
+                    self.inner.advance(&mut self.sink, 0x1b);
+                    if b == b'\\' && data.len() < LONGEST_APPLICATION {
+                        self.sink.events.push(AnsiEvent::Application(data));
+                    }
+                    Application::None
+                }
+                Application::Escape if b == b'_' => {
+                    self.inner.advance(&mut self.sink, b);
+                    Application::Inside(Vec::new())
+                }
+                _ if b == 0x1b => Application::Escape,
+                _ => Application::None,
+            };
+            if !matches!(self.application, Application::Inside(_) | Application::Ending(_)) {
+                self.inner.advance(&mut self.sink, b);
+            }
         }
         std::mem::take(&mut self.sink.events)
     }
@@ -273,5 +320,20 @@ mod tests {
             }
             other => panic!("expected Csi, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn application_commands_are_read_whole_across_pieces() {
+        let mut p = AnsiParser::new();
+        let mut events = p.feed(b"a\x1b_Gi=1;QU");
+        events.extend(p.feed(b"JD\x1b"));
+        events.extend(p.feed(b"\\b"));
+        assert_eq!(events[0], AnsiEvent::Print('a'));
+        assert_eq!(events[1], AnsiEvent::Application(b"Gi=1;QUJD".to_vec()));
+        assert_eq!(events.last(), Some(&AnsiEvent::Print('b')));
+        assert_eq!(events.iter().filter(|e| matches!(e, AnsiEvent::Print(_))).count(), 2);
+        // Broken off by another sequence, or cancelled.
+        assert!(p.feed(b"\x1b_never\x1b[1mc").contains(&AnsiEvent::Print('c')));
+        assert_eq!(p.feed(b"\x1b_never\x18d").last(), Some(&AnsiEvent::Print('d')));
     }
 }

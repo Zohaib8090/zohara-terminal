@@ -13,8 +13,10 @@
 pub mod base64;
 pub mod blocks;
 mod grid;
+mod pictures;
 mod terminal;
 
 pub use blocks::{Block, Blocks, ShellState};
 pub use grid::{Cell, Color, Grid, RowInfo, Style};
+pub use pictures::{Piece, Placed};
 pub use terminal::{CursorShape, MouseMode, Selection, SelectionKind, Terminal};

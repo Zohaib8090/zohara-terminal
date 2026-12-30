@@ -1,0 +1,10 @@
+[package]
+name = "ut-pictures"
+description = "Pictures programs send to a terminal: Sixel and the kitty graphics protocol, decoded to plain pixels"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+png = "0.18"
+miniz_oxide = "0.8"

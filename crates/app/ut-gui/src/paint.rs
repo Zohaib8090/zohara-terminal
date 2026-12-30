@@ -140,6 +140,67 @@ pub fn row_runs(cells: &[Cell], cols: usize, theme: &Theme, reorder: bool, mark:
     out
 }
 
+/// Pictures on their way to the screen, by `Placed::key`, with the time each
+/// was last seen.
+pub type Textures = std::collections::HashMap<u64, (egui::TextureHandle, f64)>;
+
+/// Draw the pictures in the view, over the cells that belong to them.
+pub fn pictures(painter: &Painter, origin: Pos2, terminal: &Terminal, cell: Vec2, textures: &mut Textures) {
+    let ctx = painter.ctx();
+    let now = ctx.input(|i| i.time);
+    for row in 0..terminal.rows() {
+        let cells = terminal.view_row(row);
+        let mut col = 0;
+        while col < cells.len() {
+            let Some(piece) = cells[col].picture else {
+                col += 1;
+                continue;
+            };
+            // Neighbours that show neighbouring parts are drawn as one.
+            let mut end = col + 1;
+            while end < cells.len() && cells[end].picture == Some(ut_grid::Piece { column: piece.column + (end - col) as u16, ..piece }) {
+                end += 1;
+            }
+            let columns = (end - col) as f32;
+            let start = col;
+            col = end;
+            let Some(placed) = terminal.placed(piece) else { continue };
+            let (texture, seen) = textures.entry(placed.key).or_insert_with(|| (ctx.load_texture("picture", image(ctx, &placed.picture), egui::TextureOptions::LINEAR), now));
+            *seen = now;
+            // From 0 to 1 over all the cells the picture lies on.
+            let (all_w, all_h) = (f32::from(placed.columns), f32::from(placed.rows));
+            let (left, top) = (f32::from(piece.column) / all_w, f32::from(piece.row) / all_h);
+            let right = (left + columns / all_w).min(placed.covers.0);
+            let bottom = (top + 1.0 / all_h).min(placed.covers.1);
+            if right <= left || bottom <= top {
+                continue;
+            }
+            let at = origin + egui::vec2(start as f32 * cell.x, row as f32 * cell.y);
+            let rect = Rect::from_min_size(at, egui::vec2((right - left) * all_w * cell.x, (bottom - top) * all_h * cell.y));
+            let (x, y, w, h) = placed.source;
+            let (full_w, full_h) = (placed.picture.width as f32, placed.picture.height as f32);
+            let u = |part: f32| (x as f32 + part / placed.covers.0 * w as f32) / full_w;
+            let v = |part: f32| (y as f32 + part / placed.covers.1 * h as f32) / full_h;
+            painter.image(texture.id(), rect, Rect::from_min_max(pos2(u(left), v(top)), pos2(u(right), v(bottom))), Color32::WHITE);
+        }
+    }
+}
+
+/// The picture for the graphics card, thinned out if it's larger than that
+/// can hold.
+fn image(ctx: &egui::Context, p: &ut_pictures::Picture) -> egui::ColorImage {
+    let most = ctx.input(|i| i.max_texture_side).max(1);
+    let (w, h) = (p.width as usize, p.height as usize);
+    let step = w.max(h).div_ceil(most).max(1);
+    if step == 1 {
+        return egui::ColorImage::from_rgba_unmultiplied([w, h], &p.pixels);
+    }
+    let size = [w.div_ceil(step), h.div_ceil(step)];
+    let rows = (0..h).step_by(step).flat_map(|y| (0..w).step_by(step).map(move |x| (y * w + x) * 4));
+    let pixels: Vec<u8> = rows.flat_map(|i| [p.pixels[i], p.pixels[i + 1], p.pixels[i + 2], p.pixels[i + 3]]).collect();
+    egui::ColorImage::from_rgba_unmultiplied(size, &pixels)
+}
+
 /// Draw the terminal's view with its top left corner at `origin`.
 pub fn terminal(painter: &Painter, origin: Pos2, terminal: &Terminal, look: &Look) {
     let theme = look.theme;

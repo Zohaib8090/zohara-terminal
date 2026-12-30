@@ -253,9 +253,24 @@ impl Pane {
     }
 
     pub fn resize(&mut self, cols: u16, rows: u16) -> io::Result<()> {
-        self.pty.resize(PtySize::new(cols, rows))?;
+        self.pty.resize(self.pty_size(cols, rows))?;
         self.terminal.resize(cols as usize, rows as usize);
         Ok(())
+    }
+
+    /// The front end draws pictures, on cells of this many pixels. Told to
+    /// programs too, so they can size a picture.
+    pub fn set_cell_pixels(&mut self, size: (u16, u16)) -> io::Result<()> {
+        if self.terminal.cell_pixels() == Some(size) {
+            return Ok(());
+        }
+        self.terminal.set_cell_pixels(size);
+        self.pty.resize(self.pty_size(self.terminal.cols() as u16, self.terminal.rows() as u16))
+    }
+
+    fn pty_size(&self, cols: u16, rows: u16) -> PtySize {
+        let (w, h) = self.terminal.cell_pixels().unwrap_or((0, 0));
+        PtySize { pixel_width: cols.saturating_mul(w), pixel_height: rows.saturating_mul(h), ..PtySize::new(cols, rows) }
     }
 
     /// Write raw bytes straight to the shell, bypassing `ut-safety`
