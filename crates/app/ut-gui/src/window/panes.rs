@@ -71,6 +71,18 @@ impl GuiApp {
         let (col, row) = self.cell_at(pane, pos)?;
         let terminal = self.app.grid_for(pane)?;
         let row = usize::try_from(row).ok().filter(|r| *r < terminal.rows())?;
+        // A link the program itself put on these words.
+        let cells = terminal.view_row(row);
+        if let Some(address) = cells.get(col).and_then(|c| terminal.link(c.style.link)) {
+            let mut target = ut_links::hidden(address)?;
+            if let Target::Path { path, .. } = &mut target {
+                *path = ut_links::resolve(path, None, None)?.to_string_lossy().into_owned();
+            }
+            let same = |c: &&ut_grid::Cell| c.style.link == cells[col].style.link;
+            let from = col - cells[..col].iter().rev().take_while(same).count();
+            let to = col + cells[col..].iter().take_while(same).count();
+            return Some((target, row, from, to));
+        }
         // Characters and columns differ once there is a wide one.
         let mut text = String::new();
         let mut columns = Vec::new();
@@ -339,6 +351,17 @@ impl GuiApp {
             Direction::Vertical => (local.y - d.at).abs() <= DIVIDER_GRAB && local.x >= d.container.x && local.x <= d.container.x + d.container.w,
         });
         let link = ctx.input(|i| i.modifiers.ctrl) && self.pane_under(pos).and_then(|p| self.link_at(p, pos)).is_some();
+        // Words can name one address and lead to another: show where.
+        if link {
+            if let Some(address) = self.pane_under(pos).and_then(|p| {
+                let (col, row) = self.cell_at(p, pos)?;
+                let terminal = self.app.grid_for(p)?;
+                let row = usize::try_from(row).ok().filter(|r| *r < terminal.rows())?;
+                terminal.link(terminal.view_row(row).get(col)?.style.link).map(str::to_string)
+            }) {
+                egui::show_tooltip_at_pointer(ctx, egui::LayerId::background(), egui::Id::new("link-address"), |ui| ui.label(address));
+            }
+        }
         let on_text = self.pane_text.values().any(|r| r.contains(pos));
         ctx.set_cursor_icon(match over.map(|d| d.direction) {
             Some(Direction::Horizontal) => egui::CursorIcon::ResizeHorizontal,

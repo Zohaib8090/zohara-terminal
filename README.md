@@ -9,7 +9,7 @@ The full product vision is in [`docs/SPEC.md`](docs/SPEC.md).
 The workspace is layered, and dependencies only ever flow one direction:
 **core → services → plugins → app**. Nothing in `core` knows about a
 service; nothing in a service knows about a plugin. This is what keeps a
-25-crate workspace navigable instead of a dependency tangle.
+33-crate workspace navigable instead of a dependency tangle.
 
 ```
 crates/
@@ -18,6 +18,9 @@ crates/
 │   ├── ut-ansi        # ANSI/VT byte stream → typed AnsiEvents (vte-based, pure parsing)
 │   ├── ut-grid         # AnsiEvents → cell grid, cursor, scrollback, modes (Terminal)
 │   ├── ut-config        # typed profile/appearance schema: load, merge (inheritance), validate
+│   ├── ut-theme           # the terminal's colours: Zohara's, built-in ones, Konsole and kitty files
+│   ├── ut-bidi            # Urdu, Arabic and other right-to-left text in a grid of cells
+│   ├── ut-links           # addresses, files, commits and hosts in output, found so they can be clicked
 │   └── ut-safety          # destructive-command & safe-paste analysis
 │
 ├── services/        # stateful, own a domain, sit on top of core
@@ -26,6 +29,9 @@ crates/
 │   ├── ut-history          # command history store + search (text/dir/exit-status/date/favorites)
 │   ├── ut-search              # scrollback/output search — literal or regex
 │   ├── ut-profile                # loads/saves ut-config atomically, resolves the active profile
+│   ├── ut-shell           # starts Bash, Zsh and Fish with marks for where commands begin and end
+│   ├── ut-secrets         # finds passwords, keys and tokens so they stay out of files and questions
+│   ├── ut-system          # reads disks, services, errors, packages; changes are only ever command lines
 │   └── ut-notify                    # notification dispatch, suppression rules, history
 │
 ├── plugins/         # permission-scoped, depend only on ut-plugin-api + core
@@ -36,7 +42,7 @@ crates/
 │   ├── ssh                 # HostProfile + config import + SshClient (connect/exec), SFTP, port forwarding
 │   ├── package-manager        # pacman/checkupdates output parsing (update previews, tx size)
 │   ├── workflow                   # command-sequence engine + JSON/YAML round-trip + Bash/Zsh/Fish/PowerShell export
-│   └── ai                            # offline explainer + optional Ollama-backed NetworkAssistant
+│   └── ai                            # offline explainer + optional assistant: Ollama or an OpenAI-style server
 │
 └── app/             # toolkit-facing
     ├── ut-input       # keyboard event → PTY byte sequence (xterm-style encoding)
@@ -45,7 +51,7 @@ crates/
     ├── ut-tui               # a real interactive multiplexer UI (ratatui) over ut-session + ut-ui
     ├── ut-gui                 # a real native OS window (eframe/egui) over ut-tui's own App
     ├── ut-palette                # fuzzy command palette (search/recent/favorites/aliases) — pure data
-    ├── ut-cli                      # `zohara check`/`zohara paste` — safety-engine CLI
+    ├── ut-cli                      # `zohara check`/`paste` — safety-engine CLI, `zohara session` — kept sessions
     └── ut-app                      # `run` — spawns a real command through the whole core stack
 ```
 
@@ -64,12 +70,14 @@ crates/
   gate applies to keystrokes typed into the interactive UI. The gate knows
   what it doesn't know: Enter's byte-identical aliases (Ctrl+M/Ctrl+J) go
   through it; keys that mutate the shell's buffer invisibly (history
-  recall, Tab, Ctrl+R, Ctrl+W) mark the line *unknown* and require an
-  explicit confirmation instead of analyzing a stale guess; and cancelling
+  recall, Tab, Ctrl+R, Ctrl+W, moving the cursor) mark the line *unknown*. It is then read back off the
+  screen, using the shell's own mark for where typing starts, and checked;
+  where that isn't possible an explicit confirmation is required instead
+  of analyzing a stale guess; and cancelling
   a confirmation erases the line in the shell too (Ctrl+U), so "n" really
   cancels — each of those was a real bypass until it had a test. See that
   crate's module docs for the still-real limits (variable indirection,
-  process substitution, no paste path yet).
+  process substitution).
 - **Plugins only see a `PluginContext`, never a service directly.** A
   plugin's `Permissions` (read-only by default) gate every method on that
   context; widening what a plugin can do means widening `PluginContext`,
@@ -107,16 +115,11 @@ crates/
   and `ut-gui` is the payoff of that boundary.** `ut-tui`'s `App` (panes,
   split layout, the safety-gated input line) has zero ratatui-specific
   code in it — it's just state. `ut-gui` depends on `ut-tui` as a library
-  and reuses that exact `App` unmodified, writing only a new renderer
-  (`Grid` → `egui::text::LayoutJob`, in `ut-gui::render`) and a new input
-  translator (`egui::Event` → `ut_input::Key`, in `main.rs`). Getting a
-  second, real, native-windowed front end cost two files, not a rewrite.
-  `ut-palette` is wired in the same way: `ut-gui` owns one `Palette`
-  populated with real actions (split/close/zoom/quit) and a `PaletteState`
-  driven by Ctrl+P, but the fuzzy matching, ranking, and recent/favorite/
-  alias logic all live in `ut-palette` untouched by any rendering code —
-  confirming a result calls the exact same `app.split_active`/
-  `close_active`/`zoom_active` the Ctrl+B prefix already calls.
+  and
+  reuses that same `App`: it adds its own drawing (`paint.rs`), its own
+  input (`window/keys.rs`), the bars, menus and palette (`window/`) and the
+  side pages (`pages/`). A page never writes to a shell; it hands the
+  window a command line, which is typed through the same check.
 
 ### See it work end-to-end
 
@@ -138,13 +141,21 @@ cargo run -p ut-gui   # the same, in a real native OS window (eframe/egui). Same
 |---|---|
 | Split top/bottom, side by side | Ctrl+B then `"`, Ctrl+B then `-` |
 | Close pane, zoom pane | Ctrl+B then `x`, Ctrl+B then `z` |
+| Go to the pane beside, resize | Ctrl+B then an arrow, Ctrl+B then Ctrl+arrow |
 | New tab, next/previous tab | Ctrl+B then `c`, Ctrl+B then `n` / `p` |
-| Go to tab 1 to 9, close tab | Ctrl+B then `1`..`9`, Ctrl+B then `&` |
+| Go to tab 1 to 9, close tab, reopen it | Ctrl+B then `1`..`9`, `&`, `u` |
+| Search the text above | Ctrl+B then `/` |
+| Previous / next command | Ctrl+B then `[` / `]` |
+| Type into every pane, keep nothing typed here | Ctrl+B then `s`, Ctrl+B then `P` |
 | Send a literal Ctrl+B, quit | Ctrl+B twice, Ctrl+B then `q` |
 | Scroll back / forward | Shift+PageUp / Shift+PageDown, or the mouse wheel |
 | Copy the selection | Ctrl+Shift+C, or Ctrl+C while text is selected (otherwise Ctrl+C sends ^C) |
 | Paste | Ctrl+Shift+V in the desktop window; in the TUI, the host terminal's own paste shortcut |
-| Desktop window only | Ctrl+Shift+T new tab, Ctrl+Shift+W close tab, Ctrl+Tab / Ctrl+PageDown next tab |
+
+In the desktop window, Ctrl+Shift with a letter does the same without the
+prefix: `T` new tab, `W` close tab, `D` and `E` split, `F` search, `P` do
+anything by name, `H` history, `N` new window; F11 is full screen. Its
+Keyboard shortcuts page lists them all. Plain Ctrl keys stay the shell's.
 
 Mouse: click a pane to focus it; drag to select (double-click selects a
 word, triple-click a line); drag a pane border to resize the split. When
@@ -168,29 +179,21 @@ layer are wired together correctly, not just unit-tested in isolation.
 `ut-tui`/`ut-gui` prove the same for the full interactive stack, including
 `ut-daemon`'s session model when driven through its socket protocol.
 
-`ut-gui` was verified with real rendered screenshots, not just "it
-compiles": a software-rendered `Xvfb` display + `eframe`'s own
-`ViewportCommand::Screenshot` captured a running shell prompt, a live
-horizontal split with two independent shells, and the destructive-command
-confirmation banner correctly holding back `rm -rf /`. Re-run that
-yourself with `ut-gui`'s verification flags:
+`scripts/screenshots.sh <ut-gui> <folder>` opens the desktop window on a
+virtual screen, clicks and types through it, and saves thirteen pictures
+to look at. CI runs it too. One picture by hand:
 
 ```
-xvfb-run -a cargo run -p ut-gui -- --screenshot /tmp/out.png \
-    --exit-after-frames 60 --auto-type 'echo hello'
-
-# The command palette (Ctrl+P), verified the same way: a query that filters
-# and ranks results, and --palette-confirm proving the selected action is
-# actually dispatched (here: split: 1 pane -> 2).
-xvfb-run -a cargo run -p ut-gui -- --screenshot /tmp/palette.png \
-    --exit-after-frames 20 --open-palette 'split h' --palette-confirm
+xvfb-run -a cargo run -p ut-gui -- --demo 'type:echo hello' --demo do:split-right --picture /tmp/out.png
 ```
+
+`crates/app/ut-gui/src/window/demo.rs` lists the steps `--demo` takes.
 
 ## Building
 
 ```
 cargo build --workspace
-cargo test --workspace     # 340+ tests across 27 crates, all offline/hermetic
+cargo test --workspace     # 500+ tests across 33 crates, all offline/hermetic
 cargo clippy --workspace --all-targets
 ```
 
@@ -219,7 +222,7 @@ server with:
 
 ```
 cargo test -p ut-plugin-ssh -- --ignored
-# (reads UT_SSH_TEST_HOST/_USER/_KEY/_PORT env vars, defaulting to
+# (the tests in src/ read UT_SSH_TEST_HOST/_USER/_KEY/_PORT env vars, defaulting to
 #  127.0.0.1:2222 / root / /tmp/sshd_test/client_key)
 ```
 
@@ -294,37 +297,24 @@ without needing a Rust toolchain at all.
   real cdylib built against that ABI so the loader's tests prove an actual
   `dlopen`, not a mock.
 
+## Where things are kept
+
+Settings, themes, workflows and plugins are in `~/.config/zohara/terminal`,
+the command history and the open tabs in the data folder; the System page
+opens both. The history can be locked with a password. Commands holding a
+password or key that `ut-secrets` recognises, and anything typed in a
+private pane or while the shell hides typing, are not kept. `ut-gui --safe`
+starts with default settings, no plugins and no history.
+
 ## What's not here yet
 
-`ut-gui` gives the project a real native window, but it's still one plain
-window — no multi-window/tray/dropdown/PiP modes, no themes-as-settings
-(colors are hardcoded), no font/appearance picker. The command palette
-(`ut-palette`) covers actions, but not yet "search tabs/SSH hosts/saved
-workflows/files/settings/documentation/history" — those need the app
-layer to actually feed items from those sources into the registry it
-already accepts, and natural-language action search needs an AI backend
-wired to it, neither built yet. SSH now has a real
-`SshClient`, SFTP browser, and local/remote/dynamic (SOCKS5) port
-forwarding — `ssh -D` works end-to-end against a real `sshd`, tested both
-with a hand-rolled SOCKS5 client in the live forwarding test and with
-direct unit tests of the handshake parser itself. Still missing:
-ProxyJump chaining (connecting through an intermediate host rather than
-directly) — `ut-plugin-ssh` already parses `ProxyJump` out of an SSH
-config file and flags when a host profile uses one, but nothing actually
-dials through the jump host yet. Dynamic plugin loading is now wired all the
-way into `ut-tui::App`: `App::load_plugins_from_dir` scans a directory for
-signed `.so`/`.manifest.json` pairs, verifies and loads each via
-`ut-plugin-loader`, then actually drives them — every command gets an
-`on_command` call right after this app's own safety gate forwards it, and
-every raw output chunk gets `on_output` via `pump_all`. A dynamically-
-loaded plugin still can't see a `PluginContext` and can't cause a command
-to run (even `RunCommand` is only logged, never executed — no write-access
-grant exists for dynamic plugins in this version; see `ut-plugin-loader`'s
-module docs for why). `ut-gui` doesn't call this yet — it reuses
-`ut-tui::App` unmodified, so the wiring is already available to it, just
-not exposed as a CLI flag/menu item there. A visual workflow editor and a
-llama.cpp/remote-provider AI backend (Ollama is implemented; the
-`AiProvider` trait is what a second backend implements) round out the
-list — all described in [`docs/SPEC.md`](docs/SPEC.md). The crate layout
-above is built so each of those is an addition to one crate, not a
-restructuring.
+See [`.roadmap.md`](.roadmap.md) for the full list. The main gaps:
+
+- **Not tried on a real computer.** Everything was checked with tests and on
+  a virtual screen: not on Plasma or Wayland, with a touch screen, with
+  real pacman, systemd or snapshots, or with a screen reader.
+- No drop-down window and no tray icon.
+- `ut-tui` follows the desktop window's settings for shells and the safety
+  check, but has no settings page and keeps no history on disk.
+- A plugin loaded from a file is native code. Its signature is checked and
+  it can't run commands through the app, but nothing sandboxes it.

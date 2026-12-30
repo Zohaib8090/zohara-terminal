@@ -150,6 +150,30 @@ pub struct Options {
     pub audit_log: Option<PathBuf>,
 }
 
+
+impl Options {
+    /// What the settings file says about shells and the safety check.
+    pub fn from_profile(p: &ut_config::Profile) -> Options {
+        let filled = |s: &Option<String>| s.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+        let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
+        Options {
+            shell: filled(&p.shell).filter(|p| std::path::Path::new(p).exists()),
+            shell_setup: p.shell_marks.unwrap_or(true).then(ut_shell::default_dir),
+            env: p.environment.clone().into_iter().collect(),
+            folder: filled(&p.starting_directory).map(|f| if f == "~" { home.clone() } else { f.strip_prefix("~/").map(|r| format!("{home}/{r}")).unwrap_or(f) }),
+            scrollback: p.scrollback_lines.unwrap_or(10_000).min(1_000_000) as usize,
+            // Anything unknown gets the usual level, never a laxer one.
+            threshold: match p.warning_sensitivity.as_deref() {
+                Some("low") => Risk::Low,
+                Some("high") => Risk::High,
+                Some("critical") => Risk::Critical,
+                _ => Risk::Medium,
+            },
+            type_to_confirm: p.type_to_confirm.unwrap_or(true),
+            audit_log: None,
+        }
+    }
+}
 impl Default for Options {
     fn default() -> Self {
         Options {
@@ -2467,5 +2491,23 @@ mod tests {
             }
         }
         panic!("built fixture crate but couldn't find its cdylib under {}", target_dir.display());
+    }
+
+    #[test]
+    fn the_settings_file_decides_the_shell_and_the_check() {
+        let o = Options::from_profile(&Default::default());
+        assert!(o.type_to_confirm && o.shell_setup.is_some() && o.shell.is_none());
+        assert_eq!((o.threshold, o.scrollback), (Risk::Medium, 10_000));
+        let p = ut_config::Profile {
+            shell: Some("/no/such/shell".into()),
+            starting_directory: Some("~/work".into()),
+            warning_sensitivity: Some("typo".into()),
+            shell_marks: Some(false),
+            ..Default::default()
+        };
+        let o = Options::from_profile(&p);
+        assert!(o.shell.is_none() && o.shell_setup.is_none());
+        assert!(o.folder.unwrap().ends_with("/work"));
+        assert_eq!(o.threshold, Risk::Medium);
     }
 }

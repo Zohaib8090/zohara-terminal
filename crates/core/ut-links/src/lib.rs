@@ -29,6 +29,25 @@ pub struct Link {
 
 const SCHEMES: [&str; 6] = ["https://", "http://", "file://", "ftp://", "ssh://", "git://"];
 
+/// What an address a program hid behind other words (OSC 8) points to.
+/// Only kinds that open in a browser, mail program or file manager; a
+/// file has to be on this computer.
+pub fn hidden(address: &str) -> Option<Target> {
+    let lower = address.to_ascii_lowercase();
+    if lower.starts_with("https://") || lower.starts_with("http://") {
+        Some(Target::Url(address.to_string()))
+    } else if lower.starts_with("mailto:") {
+        Some(Target::Email(address["mailto:".len()..].split('?').next()?.to_string()))
+    } else if let Some(rest) = lower.strip_prefix("file://") {
+        let host = rest.split('/').next()?;
+        let here = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default().trim().to_ascii_lowercase();
+        let local = host.is_empty() || host == "localhost" || host == here;
+        Some(Target::Path { path: folder_from_osc7(address).filter(|_| local)?, line: None, column: None })
+    } else {
+        None
+    }
+}
+
 fn is_break(c: char) -> bool {
     c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '<' | '>' | '|' | ';' | '│' | '║')
 }
@@ -283,5 +302,15 @@ mod tests {
     fn folders_from_the_shell() {
         assert_eq!(folder_from_osc7("file://pc/home/z/My%20Files").as_deref(), Some("/home/z/My Files"));
         assert_eq!(folder_from_osc7("file:///tmp").as_deref(), Some("/tmp"));
+    }
+
+    #[test]
+    fn hidden_addresses_open_only_in_safe_kinds() {
+        assert_eq!(hidden("https://a.org/b"), Some(Target::Url("https://a.org/b".into())));
+        assert_eq!(hidden("mailto:a@b.org?body=x"), Some(Target::Email("a@b.org".into())));
+        assert_eq!(hidden("file:///tmp/a%20b"), Some(Target::Path { path: "/tmp/a b".into(), line: None, column: None }));
+        for no in ["javascript:alert(1)", "ssh://x", "file://elsewhere.example/etc/passwd", "apt:thing", ""] {
+            assert_eq!(hidden(no), None, "{no}");
+        }
     }
 }

@@ -5,7 +5,7 @@ Instructions for Claude Code (or any agent) working in this repo.
 ## What this is
 
 Zohara Terminal: a universal terminal application for Arch-based Linux
-(spec in `docs/SPEC.md`). A 25-crate Rust workspace, layered
+(spec in `docs/SPEC.md`). A 33-crate Rust workspace, layered
 **core → services → plugins → app**, dependencies only ever flowing one
 direction. Two real front ends exist: `ut-tui` (ratatui, terminal-hosted)
 and `ut-gui` (eframe/egui, a real native OS window) — both are thin
@@ -14,7 +14,7 @@ itself is built on `ut-session`/`ut-ui`/`ut-safety`.
 
 Read `README.md` first — it has the full crate tree, the "why the split is
 where it is" reasoning, and the up-to-date "what's not here yet" list.
-Read `ROADMAP.md` for what's done vs. remaining, prioritized.
+Read `.roadmap.md` for what's done vs. remaining, prioritized.
 Read `GOTCHAS.md` before touching PTYs, threading, or anything
 GUI/Xvfb-related — every entry there cost real debugging time once.
 
@@ -129,12 +129,12 @@ cargo test -p ut-plugin-ssh -- --ignored
 ```sh
 apt-get install -y xvfb libxkbcommon-x11-0   # Mesa/llvmpipe software rendering, no GPU needed
 xvfb-run -a -s "-screen 0 1000x640x24" cargo run -p ut-gui -- \
-    --screenshot /tmp/out.png --exit-after-frames 20 --auto-type 'echo hello'
+    --demo 'type:echo hello' --picture /tmp/out.png
 # then Read /tmp/out.png to actually look at it — don't just check exit code
 ```
 
-See `ut-gui/src/main.rs`'s doc comment for the full list of verification
-flags (`--auto-split`, `--open-palette`, `--palette-confirm`, ...).
+See `ut-gui/src/window/demo.rs` for the steps `--demo` takes, and
+`scripts/screenshots.sh` for all the pictures at once.
 
 ### `zsh`/`fish` (for `ut-plugin-workflow`'s export tests to actually run, not skip)
 

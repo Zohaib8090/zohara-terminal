@@ -29,6 +29,9 @@ optdepends=(
   'pacman-contrib: the list of waiting updates'
 )
 makedepends=('rust' 'pkgconf')
+# makepkg's own link-time optimisation leaves the C half of `ring` unusable
+# to the Rust linker.
+options=('!lto')
 source=()
 sha256sums=()
 

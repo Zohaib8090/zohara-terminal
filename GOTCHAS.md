@@ -191,3 +191,28 @@ flag gated a second step it shouldn't have) in ways that compiled fine and
 add a `--auto-*`/verification flag for it (see existing ones in
 `ut-gui/src/main.rs`) and actually look at the resulting PNG before
 calling it done.
+
+## A shell can inherit another pane's terminal
+
+A PTY's descriptors must be close-on-exec from the moment they exist, and
+two spawns must not overlap (`ut-pty` holds a lock). Otherwise a second
+shell keeps the first pane's terminal open, reading it never ends, and
+"the program ended" is noticed only sometimes: a test that fails one run
+in ten.
+
+## Zsh may ask a question before its first prompt
+
+Ubuntu's `/etc/zsh/zshrc` runs `compinit`, which stops to ask when a folder
+on GitHub's runners is writable by others. Tests that start a real Zsh
+write `skip_global_compinit=1` to `.zshenv` in their empty home.
+
+## CI containers: list every package in `depends`
+
+`makepkg` without `--syncdeps` stops at the first one missing, and what
+`archlinux:latest` contains changes (`gcc-libs` stopped being there).
+
+## `ring` and makepkg's LTO
+
+`makepkg` puts `-flto` in `CFLAGS`, and the Rust linker then can't find
+`ring`'s C functions (`undefined symbol: ring_core_...`). The PKGBUILD has
+`options=('!lto')` for that; `cargo build` alone never shows it.

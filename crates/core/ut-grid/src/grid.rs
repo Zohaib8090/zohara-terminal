@@ -27,6 +27,8 @@ pub struct Style {
     pub reverse: bool,
     pub hidden: bool,
     pub strikethrough: bool,
+    /// The link a program put on this text, for `Terminal::link`; 0 is none.
+    pub link: u32,
 }
 
 impl Default for Style {
@@ -43,6 +45,7 @@ impl Default for Style {
             reverse: false,
             hidden: false,
             strikethrough: false,
+            link: 0,
         }
     }
 }

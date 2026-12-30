@@ -16,7 +16,7 @@ use crate::frame;
 use crate::lang::{self, f, t};
 use crate::look::{self, c32};
 use crate::pages::{self, Do, Page};
-use crate::settings::{self, SettingsState};
+use crate::settings::SettingsState;
 use egui::{Rect, Vec2};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -106,18 +106,12 @@ pub struct GuiApp {
 
 /// The settings that decide how shells start.
 fn options(s: &SettingsState, safe: bool) -> Options {
-    let filled = |s: &str| Some(s.trim().to_string()).filter(|s| !s.is_empty());
-    let home = desktop::home().to_string_lossy().into_owned();
-    Options {
-        shell: filled(&s.shell).filter(|p| std::path::Path::new(p).exists()),
-        shell_setup: (s.shell_marks && !safe).then(ut_shell::default_dir),
-        env: s.service.config().profiles.get(settings::PROFILE_NAME).map(|p| p.environment.clone().into_iter().collect()).unwrap_or_default(),
-        folder: filled(&s.starting_directory).map(|f| if f == "~" { home.clone() } else { f.strip_prefix("~/").map(|r| format!("{home}/{r}")).unwrap_or(f) }),
-        scrollback: s.scrollback_lines as usize,
-        threshold: settings::sensitivity_risk(s.sensitivity),
-        type_to_confirm: s.type_to_confirm,
-        audit_log: (s.keep_history && !safe).then(|| desktop::data_dir().join("confirmed-commands.log")),
+    let mut o = Options::from_profile(&s.to_profile());
+    if safe {
+        o.shell_setup = None;
     }
+    o.audit_log = (s.keep_history && !safe).then(|| desktop::data_dir().join("confirmed-commands.log"));
+    o
 }
 
 fn load_themes() -> Vec<Theme> {

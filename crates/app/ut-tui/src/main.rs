@@ -22,6 +22,9 @@
 //! Selected text is copied to your clipboard through the terminal this runs
 //! in (OSC 52). Paste with that terminal's own paste shortcut.
 //!
+//! Shell, starting folder, scrollback and the safety check follow the
+//! settings made in the desktop window (`ut_profile::config_path`).
+//!
 //! `--allow-osc52` lets programs *inside* panes set the clipboard too (off
 //! by default: anything you `cat` or `ssh` into could otherwise overwrite
 //! what you copied).
@@ -44,7 +47,14 @@ use ut_ui::{Direction, Rect as URect, Side};
 fn main() -> io::Result<()> {
     let allow_osc52 = std::env::args().any(|a| a == "--allow-osc52");
     let (cols, rows) = crossterm::terminal::size().unwrap_or((80, 24));
-    let options = Options { shell_setup: Some(ut_shell::default_dir()), type_to_confirm: true, ..Default::default() };
+    let (settings, broken) = ut_profile::ProfileService::load_or_recover(ut_profile::config_path());
+    if let Some(why) = broken {
+        eprintln!("ut-tui: the settings can't be read, using the usual ones: {why}");
+    }
+    // The desktop window edits this profile.
+    let profile = settings.config().profiles.get("default").cloned().unwrap_or_default();
+    let allow_osc52 = allow_osc52 || profile.allow_clipboard_write.unwrap_or(false);
+    let options = Options::from_profile(&profile);
     let mut app = App::with_options(cols.saturating_sub(2).max(1), rows.saturating_sub(3).max(1), options)?;
 
     enable_raw_mode()?;

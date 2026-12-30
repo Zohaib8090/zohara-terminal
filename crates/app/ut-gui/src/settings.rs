@@ -10,20 +10,8 @@
 use std::path::PathBuf;
 use ut_config::{BellStyle, Profile};
 use ut_profile::ProfileService;
-use ut_safety::Risk;
 
-/// The config file this app reads and writes. Nothing else in the
-/// codebase had picked a location, so this is the convention now:
-/// `$XDG_CONFIG_HOME/zohara/terminal/config.toml` (or `~/.config/...`).
-pub fn config_path() -> PathBuf {
-    let base = std::env::var("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .ok()
-        .filter(|p| p.is_absolute())
-        .or_else(|| std::env::var("HOME").ok().map(|h| PathBuf::from(h).join(".config")))
-        .unwrap_or_else(|| PathBuf::from(".config"));
-    base.join("zohara").join("terminal").join("config.toml")
-}
+pub use ut_profile::config_path;
 
 /// The one profile this screen edits. The config schema supports named
 /// profiles with inheritance; the GUI edits the plain "default" profile.
@@ -35,24 +23,6 @@ pub const CURSOR_SHAPES: [&str; 3] = ["block", "underline", "bar"];
 /// The default (medium) confirms common footguns; critical only holds back
 /// the disk-destroyers.
 pub const SENSITIVITY_NAMES: [&str; 4] = ["low", "medium", "high", "critical"];
-
-pub fn sensitivity_risk(index: usize) -> Risk {
-    match index {
-        0 => Risk::Low,
-        2 => Risk::High,
-        3 => Risk::Critical,
-        _ => Risk::Medium,
-    }
-}
-
-pub fn sensitivity_index(risk: Risk) -> usize {
-    match risk {
-        Risk::Low => 0,
-        Risk::High => 2,
-        Risk::Critical => 3,
-        Risk::Medium => 1,
-    }
-}
 
 pub fn bell_style_index(style: BellStyle) -> usize {
     match style {
@@ -277,6 +247,7 @@ fn default_language() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ut_safety::Risk;
 
     fn temp_path(tag: &str) -> PathBuf {
         std::env::temp_dir().join(format!("ut-gui-settings-{tag}-{}.toml", std::process::id()))
@@ -316,10 +287,11 @@ mod tests {
     }
 
     #[test]
-    fn sensitivity_maps_to_risk_both_ways() {
-        for (i, risk) in [(0, Risk::Low), (1, Risk::Medium), (2, Risk::High), (3, Risk::Critical)] {
-            assert_eq!(sensitivity_risk(i), risk);
-            assert_eq!(sensitivity_index(risk), i);
+    fn each_sensitivity_name_reaches_the_check() {
+        let mut s = SettingsState::safe();
+        for (i, risk) in [Risk::Low, Risk::Medium, Risk::High, Risk::Critical].into_iter().enumerate() {
+            s.sensitivity = i;
+            assert_eq!(ut_tui::Options::from_profile(&s.to_profile()).threshold, risk);
         }
     }
 

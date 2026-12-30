@@ -131,6 +131,18 @@ impl ProfileService {
     }
 }
 
+/// The config file both front ends read:
+/// `$XDG_CONFIG_HOME/zohara/terminal/config.toml` (or `~/.config/...`).
+pub fn config_path() -> PathBuf {
+    let base = std::env::var("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .ok()
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::var("HOME").ok().map(|h| PathBuf::from(h).join(".config")))
+        .unwrap_or_else(|| PathBuf::from(".config"));
+    base.join("zohara").join("terminal").join("config.toml")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

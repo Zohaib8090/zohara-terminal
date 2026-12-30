@@ -82,6 +82,11 @@ pub struct Terminal {
     pub icon_name: String,
     /// OSC 7: `file://host/path` reported by the shell for the cwd.
     pub reported_cwd: Option<String>,
+    /// Addresses from OSC 8, oldest first, and the number of the first one.
+    links: std::collections::VecDeque<String>,
+    first_link: u32,
+    /// What printed text links to now; 0 is nothing.
+    link: u32,
     pub bell_count: u64,
     pub synchronized_output: bool,
     /// DECSET 1006: report mouse events in SGR form (`CSI < b;x;y M/m`)
@@ -180,6 +185,9 @@ impl Terminal {
             title: String::new(),
             icon_name: String::new(),
             reported_cwd: None,
+            links: Default::default(),
+            first_link: 1,
+            link: 0,
             bell_count: 0,
             synchronized_output: false,
             mouse_sgr: false,
@@ -677,7 +685,7 @@ impl Terminal {
             self.shift_right_from_cursor(width as usize);
         }
 
-        let style = self.style;
+        let style = Style { link: self.link, ..self.style };
         let col = self.cursor_col;
         let row = self.cursor_row;
         self.grid_mut().set(col, row, Cell { text: ch.to_string(), style, width });
@@ -912,6 +920,28 @@ impl Terminal {
         }
     }
 
+    /// Give what's printed next a link, or none for an empty address.
+    fn set_link(&mut self, address: String) {
+        const KEPT: usize = 8192;
+        self.link = 0;
+        if address.is_empty() || address.len() > 4096 || address.chars().any(char::is_control) {
+            return;
+        }
+        if self.links.back() != Some(&address) {
+            self.links.push_back(address);
+        }
+        if self.links.len() > KEPT {
+            self.links.pop_front();
+            self.first_link = self.first_link.saturating_add(1);
+        }
+        self.link = self.first_link.saturating_add(self.links.len() as u32 - 1);
+    }
+
+    /// The address behind a cell's `Style::link`, while it's still kept.
+    pub fn link(&self, number: u32) -> Option<&str> {
+        self.links.get(number.checked_sub(self.first_link)? as usize).map(String::as_str)
+    }
+
     fn osc_dispatch(&mut self, osc: &ut_ansi::OscEvent) {
         match osc.kind() {
             Some("0") | Some("2") => {
@@ -930,7 +960,9 @@ impl Terminal {
                 }
             }
             Some("8") => {
-                // OSC 8 hyperlink: recognized and ignored (no link-span tracking on cells yet).
+                // The address may hold `;` itself, which the parser split at.
+                let address: Vec<String> = (1..osc.params.len().saturating_sub(1)).filter_map(|i| osc.field(i)).collect();
+                self.set_link(address.join(";"));
             }
             Some("52") => {
                 // OSC 52 ; <targets> ; <base64>. "?" is a read request:
@@ -1317,6 +1349,26 @@ mod tests {
         let mut s = Terminal::new(10, 1);
         s.feed(b"\x1b]0;My Title\x07");
         assert_eq!(s.title, "My Title");
+    }
+
+    #[test]
+    fn text_keeps_the_link_a_program_gave_it() {
+        let mut t = Terminal::new(20, 3);
+        t.feed(b"a\x1b]8;id=1;https://x.org/?a;b\x1b\\li\x1b[0mnk\x1b]8;;\x07 z\r\n");
+        let at = |t: &Terminal, row: usize, c: usize| t.link(t.view_row(row)[c].style.link).map(str::to_string);
+        assert_eq!(at(&t, 0, 0), None);
+        for c in 1..=4 {
+            assert_eq!(at(&t, 0, c).as_deref(), Some("https://x.org/?a;b"), "column {c}");
+        }
+        assert_eq!(at(&t, 0, 5), None);
+        // Old addresses are let go; a cell never gets someone else's.
+        t.feed(b"\x1b]8;;first\x07A");
+        for i in 0..9000 {
+            t.feed(format!("\x1b]8;;n{i}\x07").as_bytes());
+        }
+        t.feed(b"B");
+        assert_eq!(at(&t, 1, 0), None);
+        assert_eq!(at(&t, 1, 1).as_deref(), Some("n8999"));
     }
 
     #[test]
