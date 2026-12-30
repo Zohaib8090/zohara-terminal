@@ -181,6 +181,29 @@ impl Pty {
         }
     }
 
+    /// Is the program reading a line without showing it (a password
+    /// prompt)? True while the terminal reads whole lines with echo off;
+    /// shells' line editors also turn echo off, but read key by key.
+    pub fn input_hidden(&self) -> bool {
+        let mut t = std::mem::MaybeUninit::<libc::termios>::uninit();
+        // SAFETY: tcgetattr fills `t` when it returns 0, and only then is it read.
+        unsafe {
+            if libc::tcgetattr(self.master, t.as_mut_ptr()) != 0 {
+                return false;
+            }
+            let flags = t.assume_init().c_lflag;
+            flags & libc::ICANON != 0 && flags & libc::ECHO == 0
+        }
+    }
+
+    /// The process that has the terminal right now: the shell itself, or
+    /// the command it's running.
+    pub fn foreground_pid(&self) -> Option<i32> {
+        // SAFETY: a plain query on our own file descriptor.
+        let group = unsafe { libc::tcgetpgrp(self.master) };
+        (group > 0).then_some(group)
+    }
+
     /// Notify the child of a terminal resize (SIGWINCH is sent automatically by the kernel).
     pub fn resize(&self, size: PtySize) -> io::Result<()> {
         let ws = size.to_winsize();

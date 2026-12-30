@@ -9,6 +9,7 @@ license.workspace = true
 ut-plugin-api = { path = "../ut-plugin-api" }
 ut-plugin-signing = { path = "../ut-plugin-signing" }
 libloading = "0.8"
+libc = "0.2"
 thiserror = "1"
 
 [dev-dependencies]

@@ -44,22 +44,32 @@
 //! module docs for why), so every action besides `ShowMessage` is logged
 //! to `plugin_messages` as a suggestion, not executed.
 
+pub mod find;
+pub mod gate;
+pub mod process;
 mod render;
+pub mod runner;
+pub mod snapshot;
 mod ui;
 
 pub use render::{grid_to_text, pane_border_style, terminal_to_text};
 pub use ui::{draw, fit_panes, pane_areas, panes_area};
 
-use std::collections::{HashMap, HashSet};
-use std::path::Path;
-use ut_grid::{MouseMode, SelectionKind, Terminal as GridTerminal};
+use find::Find;
+use runner::{Next, Runner};
+use snapshot::{PaneSnapshot, Snapshot, TabSnapshot};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+use ut_grid::{Block, MouseMode, SelectionKind, ShellState, Terminal as GridTerminal};
+use ut_history::{store::Store, HistoryEntry};
 use ut_input::{bracket_paste, encode, encode_mouse, sanitize_paste, EncodeModes, Key, Modifiers, MouseAction, MouseButton};
 use ut_plugin_api::PluginAction;
 use ut_plugin_loader::LoadedPlugin;
 use ut_plugin_signing::{Keyring, SignedManifest};
 use ut_safety::{PrivilegeContext, Report, Risk};
-use ut_session::{Pane, Tab};
-use ut_ui::{Direction as SplitDirection, Divider, Layout, LayoutState, Rect as URect};
+use ut_session::{Pane, SpawnOptions, Tab};
+use ut_ui::{Direction as SplitDirection, Divider, Layout, LayoutState, Preset, Rect as URect, Side};
 
 /// What the UI should currently show for the active pane's input line.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -68,7 +78,9 @@ pub enum PromptState {
     Normal,
     /// A destructive-looking command is being held back; show `report` and
     /// wait for the user to confirm (send anyway) or cancel.
-    Confirming { pending_line: String, report_summary: Vec<String> },
+    /// `phrase` is set when a plain "y" isn't enough and the user has to
+    /// type it (and Enter); `typed` is what they've typed of it so far.
+    Confirming { pending_line: String, report_summary: Vec<String>, phrase: Option<String>, typed: String },
     /// The shell's line buffer holds something this app cannot see (it was
     /// edited on the shell side — history recall, completion, Ctrl+R, …),
     /// so there is nothing to analyze. Enter still has to be confirmed
@@ -120,6 +132,91 @@ pub enum MouseKind {
     WheelDown,
 }
 
+/// How new shells start and how the app behaves; from the settings.
+#[derive(Debug, Clone)]
+pub struct Options {
+    /// `None` uses `$SHELL`.
+    pub shell: Option<String>,
+    /// Add the shell's marks (`ut-shell`), keeping its setup files here.
+    pub shell_setup: Option<PathBuf>,
+    pub env: Vec<(String, String)>,
+    /// Where the first shell starts; later ones start where you are.
+    pub folder: Option<String>,
+    pub scrollback: usize,
+    pub threshold: Risk,
+    /// Make the most destructive commands need a typed "yes".
+    pub type_to_confirm: bool,
+    /// Where confirmed dangerous commands are noted down.
+    pub audit_log: Option<PathBuf>,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Options {
+            shell: None,
+            shell_setup: None,
+            env: Vec::new(),
+            folder: None,
+            scrollback: 10_000,
+            threshold: Risk::Medium,
+            type_to_confirm: false,
+            audit_log: None,
+        }
+    }
+}
+
+/// Things that happened since the front end last asked.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Event {
+    CommandFinished { pane: u64, tab: usize, block: Block },
+    Bell { pane: u64 },
+    WorkflowFinished { name: String, ok: bool },
+    /// Something to tell the user in a line.
+    Notice(String),
+}
+
+/// A pane whose program ended by itself, kept so its last words can be read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ended {
+    pub code: Option<i32>,
+}
+
+/// How long the screen has to be quiet before the command line is read off
+/// it, and the longest that is waited for.
+const QUIET: Duration = Duration::from_millis(35);
+const QUIET_LIMIT: Duration = Duration::from_millis(500);
+/// A shell that ends sooner than this probably couldn't start.
+const TOO_SOON: Duration = Duration::from_millis(1500);
+/// How much output one pane may bring in per call, so a flood in one pane
+/// doesn't freeze the window.
+const PUMP_BUDGET: Duration = Duration::from_millis(5);
+
+struct PaneState {
+    since: Instant,
+    last_output: Instant,
+    bells: u64,
+    /// Started for one program (ssh, a session), not a shell.
+    program: Option<SpawnOptions>,
+    /// Nothing typed here is kept in the history.
+    private: bool,
+    ended: Option<Ended>,
+}
+
+impl PaneState {
+    fn new(program: Option<SpawnOptions>) -> Self {
+        let now = Instant::now();
+        PaneState { since: now, last_output: now, bells: 0, program, private: false, ended: None }
+    }
+}
+
+/// An Enter that waits for the shell to finish drawing its line.
+struct WaitingEnter {
+    pane: u64,
+    since: Instant,
+    /// Keys pressed meanwhile, in order.
+    keys: Vec<(Key, Modifiers)>,
+}
+
 /// Lines one wheel notch scrolls.
 pub const WHEEL_LINES: usize = 3;
 
@@ -159,12 +256,41 @@ pub struct App {
     /// A front end surfaces this however it likes (status line, toast,
     /// side panel) — `App` itself has no UI opinion.
     pub plugin_messages: Vec<String>,
+    pub options: Options,
+    states: HashMap<u64, PaneState>,
+    events: Vec<Event>,
+    waiting_enter: Option<WaitingEnter>,
+    /// The command history, once the front end has opened it.
+    pub history: Option<Store>,
+    /// Keep nothing from now on (new panes are private too).
+    pub private: bool,
+    /// Typing goes to every pane of the tab.
+    pub broadcast: bool,
+    pub find: Option<Find>,
+    pub runner: Option<Runner>,
+    /// Folders of tabs closed lately, to open them again.
+    closed: VecDeque<TabSnapshot>,
+    /// Commands to run in shells that are still starting.
+    startup: Vec<(u64, String)>,
 }
 
 impl App {
+    /// Open with the user's settings.
+    pub fn with_options(cols: u16, rows: u16, options: Options) -> std::io::Result<Self> {
+        let folder = options.folder.clone();
+        let pane = spawn_shell(1, cols, rows, folder, &options)?;
+        let mut app = Self::around(pane)?;
+        app.options = options;
+        Ok(app)
+    }
+
+    /// Open with the login shell and nothing added.
     pub fn new(cols: u16, rows: u16) -> std::io::Result<Self> {
+        Self::around(Pane::spawn(1, cols, rows, None, PrivilegeContext::local_normal_user())?)
+    }
+
+    fn around(pane: Pane) -> std::io::Result<Self> {
         let privilege = PrivilegeContext::local_normal_user();
-        let pane = Pane::spawn(1, cols, rows, None, privilege.clone())?;
         // Non-blocking from birth: the event loop polls panes on every
         // tick, so a blocking fd would stall it on the first idle read
         // (the deadlock GOTCHAS.md documents).
@@ -187,6 +313,17 @@ impl App {
             plugins: Vec::new(),
             plugin_keyring: Keyring::new(),
             plugin_messages: Vec::new(),
+            options: Options::default(),
+            states: HashMap::from([(1, PaneState::new(None))]),
+            events: Vec::new(),
+            waiting_enter: None,
+            history: None,
+            private: false,
+            broadcast: false,
+            find: None,
+            runner: None,
+            closed: VecDeque::new(),
+            startup: Vec::new(),
         })
     }
 
@@ -202,27 +339,7 @@ impl App {
         rows: u16,
     ) -> std::io::Result<Self> {
         let privilege = PrivilegeContext::local_normal_user();
-        let pane = Pane::spawn_command(1, program, args, cols, rows, None, privilege.clone())?;
-        pane.set_nonblocking(true)?;
-        let mut tab = Tab::new(1, "main");
-        tab.add_pane(pane);
-        Ok(App {
-            tab,
-            layout: LayoutState::new(Layout::leaf(1)),
-            parked: Vec::new(),
-            active_tab: 0,
-            next_tab_id: 2,
-            divider_drag: None,
-            pending_lines: HashMap::new(),
-            desynced_lines: HashSet::new(),
-            prompt: PromptState::Normal,
-            privilege,
-            next_id: 2,
-            should_quit: false,
-            plugins: Vec::new(),
-            plugin_keyring: Keyring::new(),
-            plugin_messages: Vec::new(),
-        })
+        Self::around(Pane::spawn_command(1, program, args, cols, rows, None, privilege)?)
     }
 
     /// Trust a publisher's signing key for dynamically-loaded plugins.
@@ -279,12 +396,14 @@ impl App {
     /// silently" for in-process plugins too.
     fn notify_plugins_of_command(&mut self, command: &str) {
         for plugin in &mut self.plugins {
-            let action = plugin.on_command(command);
-            record_plugin_action(&mut self.plugin_messages, &action);
+            if plugin.may("read_commands") {
+                let action = plugin.on_command(command);
+                record_plugin_action(&mut self.plugin_messages, &action);
+            }
         }
     }
 
-    fn active_pane_id(&self) -> Option<u64> {
+    pub fn active_pane_id(&self) -> Option<u64> {
         self.tab.active_pane().map(|p| p.id)
     }
 
@@ -293,28 +412,235 @@ impl App {
     /// non-blocking mode (see `ut_session::Pane::set_nonblocking`) or this
     /// will stall on whichever pane has no output ready.
     pub fn pump_all(&mut self) {
-        let mut buf = [0u8; 8192];
+        let mut buf = [0u8; 16384];
         let has_plugins = !self.plugins.is_empty();
         let mut chunks: Vec<Vec<u8>> = Vec::new();
-        let parked = self.parked.iter_mut().flat_map(|slot| slot.tab.panes_mut().iter_mut());
-        for pane in self.tab.panes_mut().iter_mut().chain(parked) {
-            if has_plugins {
-                if let Ok(Some(data)) = pane.pump_output_captured(&mut buf) {
-                    if !data.is_empty() {
-                        chunks.push(data.to_vec());
+        let mut finished: Vec<(usize, u64, Block)> = Vec::new();
+        let mut ended: Vec<(u64, Option<i32>)> = Vec::new();
+        let active_tab = self.active_tab;
+        let parked = self.parked.iter_mut().enumerate().flat_map(|(i, slot)| {
+            let tab = if i < active_tab { i } else { i + 1 };
+            slot.tab.panes_mut().iter_mut().map(move |p| (tab, p))
+        });
+        for (tab, pane) in self.tab.panes_mut().iter_mut().map(|p| (active_tab, p)).chain(parked) {
+            let state = self.states.entry(pane.id).or_insert_with(|| PaneState::new(None));
+            if state.ended.is_some() {
+                continue;
+            }
+            let start = Instant::now();
+            loop {
+                match pane.pump_output_captured(&mut buf) {
+                    Ok(Some([])) => {
+                        let code = match pane.try_wait() {
+                            Ok(ut_pty::PtyExitStatus::Exited(c)) => Some(c),
+                            Ok(ut_pty::PtyExitStatus::Signaled(s)) => Some(128 + s),
+                            _ => None,
+                        };
+                        ended.push((pane.id, code));
+                        break;
+                    }
+                    Ok(Some(data)) => {
+                        state.last_output = Instant::now();
+                        if has_plugins {
+                            chunks.push(data.to_vec());
+                        }
+                        if start.elapsed() > PUMP_BUDGET {
+                            break;
+                        }
+                    }
+                    Ok(None) => break,
+                    Err(_) => {
+                        ended.push((pane.id, None));
+                        break;
                     }
                 }
-            } else {
-                let _ = pane.pump_output(&mut buf);
             }
+            if pane.terminal.bell_count != state.bells {
+                state.bells = pane.terminal.bell_count;
+                self.events.push(Event::Bell { pane: pane.id });
+            }
+            finished.extend(pane.terminal.blocks.take_finished().into_iter().map(|b| (tab, pane.id, b)));
         }
         for chunk in &chunks {
             let text = String::from_utf8_lossy(chunk);
             for plugin in &mut self.plugins {
-                let action = plugin.on_output(&text);
-                record_plugin_action(&mut self.plugin_messages, &action);
+                if plugin.may("read_output") {
+                    let action = plugin.on_output(&text);
+                    record_plugin_action(&mut self.plugin_messages, &action);
+                }
             }
         }
+        for (tab, pane, block) in finished {
+            self.command_finished(tab, pane, block);
+        }
+        for (pane, code) in ended {
+            self.pane_ended(pane, code);
+        }
+        self.settle_waiting_enter();
+        self.run_startup_commands();
+        self.advance_workflow();
+    }
+
+    pub fn take_events(&mut self) -> Vec<Event> {
+        std::mem::take(&mut self.events)
+    }
+
+    fn command_finished(&mut self, tab: usize, pane: u64, block: Block) {
+        self.remember(pane, &block.command, block.directory.as_deref(), block.exit, block.started_ms);
+        if let Some(runner) = self.runner.as_mut().filter(|r| r.pane == pane) {
+            runner.command_ended(block.exit.unwrap_or(0));
+        }
+        self.events.push(Event::CommandFinished { pane, tab, block });
+    }
+
+    /// Put a command in the history. A leading space, a private pane or
+    /// private mode keep it out.
+    fn remember(&mut self, pane: u64, command: &str, folder: Option<&str>, exit: Option<i32>, started_ms: Option<u64>) {
+        if command.trim().is_empty() || command.starts_with(' ') || self.is_private(pane) {
+            return;
+        }
+        let folder = folder.and_then(ut_links::folder_from_osc7).unwrap_or_default();
+        let mut entry = HistoryEntry::now(command.trim(), folder, "default");
+        entry.exit_status = exit;
+        if let Some(ms) = started_ms {
+            entry.timestamp = ms / 1000;
+        }
+        if let Some(Err(e)) = self.history.as_mut().map(|h| h.add(entry)) {
+            self.events.push(Event::Notice(format!("The history could not be saved: {e}")));
+            self.history = None;
+        }
+    }
+
+    pub fn is_private(&self, pane: u64) -> bool {
+        self.private || self.states.get(&pane).is_some_and(|s| s.private)
+    }
+
+    /// Stop keeping what's typed in the active pane (or start again).
+    pub fn toggle_private_pane(&mut self) {
+        if let Some(state) = self.active_pane_id().and_then(|id| self.states.get_mut(&id)) {
+            state.private = !state.private;
+        }
+    }
+
+    /// A pane's program ended. A shell the user left closes its pane; one
+    /// that failed to start, or a program like ssh, stays so the reason can
+    /// be read.
+    fn pane_ended(&mut self, id: u64, code: Option<i32>) {
+        let Some(state) = self.states.get_mut(&id) else { return };
+        let failed = code != Some(0);
+        let keep = (state.program.is_some() && failed) || (failed && state.since.elapsed() < TOO_SOON);
+        if keep {
+            state.ended = Some(Ended { code });
+        } else {
+            self.close_pane(id);
+        }
+    }
+
+    /// Set once the pane's program has ended and the pane was kept.
+    pub fn ended(&self, id: u64) -> Option<&Ended> {
+        self.states.get(&id).and_then(|s| s.ended.as_ref())
+    }
+
+    /// Start an ended pane's program again in the same place.
+    pub fn restart_pane(&mut self, id: u64) {
+        let Some(state) = self.states.get(&id).filter(|s| s.ended.is_some()) else { return };
+        let program = state.program.clone();
+        let Some(old) = self.tab.panes().iter().find(|p| p.id == id) else { return };
+        let (cols, rows) = (old.terminal.cols() as u16, old.terminal.rows() as u16);
+        let pane = match &program {
+            Some(o) => spawn_program(id, cols, rows, o, &self.options),
+            None => spawn_shell(id, cols, rows, None, &self.options),
+        };
+        match pane {
+            Ok(pane) => {
+                if let Some(slot) = self.tab.panes_mut().iter_mut().find(|p| p.id == id) {
+                    *slot = pane;
+                }
+                self.states.insert(id, PaneState::new(program));
+                self.pending_lines.remove(&id);
+                self.desynced_lines.remove(&id);
+            }
+            Err(e) => self.events.push(Event::Notice(format!("It could not be started again: {e}"))),
+        }
+    }
+
+    /// The folder a pane is in, as its shell or the system reports it.
+    pub fn folder_of(&self, id: u64) -> Option<String> {
+        let pane = self.any_pane(id)?;
+        let context = process::context(pane.foreground_pid());
+        if !context.is_remote {
+            if let Some(folder) = process::folder(pane.shell_pid()) {
+                return Some(folder);
+            }
+        }
+        pane.terminal.reported_cwd.as_deref().and_then(ut_links::folder_from_osc7)
+    }
+
+    pub fn active_folder(&self) -> Option<String> {
+        self.active_pane_id().and_then(|id| self.folder_of(id))
+    }
+
+    /// Who and where commands typed in this pane run.
+    pub fn context_of(&self, id: u64) -> PrivilegeContext {
+        self.any_pane(id).map(|p| process::context(p.foreground_pid())).unwrap_or_default()
+    }
+
+    fn any_pane(&self, id: u64) -> Option<&Pane> {
+        self.tab.panes().iter().chain(self.parked.iter().flat_map(|s| s.tab.panes())).find(|p| p.id == id)
+    }
+
+    /// What command block `block` in a pane printed.
+    pub fn output_of(&self, pane: u64, block: u32) -> Option<String> {
+        let terminal = &self.any_pane(pane)?.terminal;
+        terminal.block_output(block).map(|(from, to)| terminal.text_between(from, to))
+    }
+
+    /// The program running in a pane, when it isn't just the shell waiting.
+    pub fn running_in(&self, id: u64) -> Option<String> {
+        let pane = self.any_pane(id)?;
+        let front = pane.foreground_pid()?;
+        if self.states.get(&id).is_some_and(|s| s.ended.is_some()) || (front == pane.shell_pid() && self.states.get(&id).is_some_and(|s| s.program.is_none())) {
+            return None;
+        }
+        process::name(front)
+    }
+
+    /// Programs that would be ended by closing tab `index`.
+    pub fn running_in_tab(&self, index: usize) -> Vec<String> {
+        let ids: Vec<u64> = self.tab_at(index).map(|t| t.panes().iter().map(|p| p.id).collect()).unwrap_or_default();
+        ids.into_iter().filter_map(|id| self.running_in(id)).collect()
+    }
+
+    fn tab_at(&self, index: usize) -> Option<&Tab> {
+        match index.cmp(&self.active_tab) {
+            std::cmp::Ordering::Equal => Some(&self.tab),
+            std::cmp::Ordering::Less => self.parked.get(index).map(|s| &s.tab),
+            std::cmp::Ordering::Greater => self.parked.get(index - 1).map(|s| &s.tab),
+        }
+    }
+
+    fn tab_at_mut(&mut self, index: usize) -> Option<&mut Tab> {
+        match index.cmp(&self.active_tab) {
+            std::cmp::Ordering::Equal => Some(&mut self.tab),
+            std::cmp::Ordering::Less => self.parked.get_mut(index).map(|s| &mut s.tab),
+            std::cmp::Ordering::Greater => self.parked.get_mut(index - 1).map(|s| &mut s.tab),
+        }
+    }
+
+    /// Apply changed settings to the shells that are already open.
+    pub fn apply_options(&mut self, options: Options) {
+        let parked = self.parked.iter_mut().flat_map(|s| s.tab.panes_mut().iter_mut());
+        for pane in self.tab.panes_mut().iter_mut().chain(parked) {
+            pane.confirmation_threshold = options.threshold;
+            pane.terminal.set_scrollback_limit(options.scrollback);
+        }
+        self.options = options;
+    }
+
+    /// Every pane in every tab.
+    pub fn for_each_terminal(&mut self, mut f: impl FnMut(&mut GridTerminal)) {
+        let parked = self.parked.iter_mut().flat_map(|s| s.tab.panes_mut().iter_mut());
+        self.tab.panes_mut().iter_mut().chain(parked).for_each(|p| f(&mut p.terminal));
     }
 
     /// Split the active pane. `cols`/`rows` is only the new shell's first
@@ -326,14 +652,11 @@ impl App {
         }
         let new_id = self.next_id;
         self.next_id += 1;
-        let pane = Pane::spawn(new_id, cols, rows, None, self.privilege.clone())?;
-        // Split panes must be non-blocking from birth, same as the initial
-        // pane: they're polled by the same event loop, and a blocking fd
-        // here stalls the whole loop on the first idle read. (The GUI
-        // re-asserts this every frame as belt-and-braces; the TUI has no
-        // per-frame hook, so the spawn site is the one place it can be
-        // guaranteed.)
-        pane.set_nonblocking(true)?;
+        let folder = self.active_folder();
+        // Non-blocking from birth (see `spawn_shell`): panes are polled by
+        // one loop, and a blocking read would stall all of them.
+        let pane = spawn_shell(new_id, cols, rows, folder, &self.options)?;
+        self.states.insert(new_id, PaneState::new(None));
         self.tab.add_pane(pane);
         self.tab.focus_pane(new_id);
         self.layout.layout.split(active_id, new_id, direction);
@@ -341,20 +664,83 @@ impl App {
     }
 
     pub fn close_active(&mut self) {
-        let Some(active_id) = self.active_pane_id() else { return };
-        if let Some(pane) = self.tab.close_pane(active_id) {
-            pane.hangup();
+        if let Some(id) = self.active_pane_id() {
+            self.close_pane(id);
         }
-        self.pending_lines.remove(&active_id);
-        let placeholder = Layout::Leaf(u64::MAX);
-        let current = std::mem::replace(&mut self.layout.layout, placeholder);
-        self.desynced_lines.remove(&active_id);
-        match current.close(active_id) {
-            Some(new_layout) => self.layout.layout = new_layout,
-            None => self.close_tab(),
+    }
+
+    /// Close one pane, in whichever tab it is; its tab goes with the last.
+    pub fn close_pane(&mut self, id: u64) {
+        self.pending_lines.remove(&id);
+        self.desynced_lines.remove(&id);
+        self.states.remove(&id);
+        if self.waiting_enter.as_ref().is_some_and(|w| w.pane == id) {
+            self.waiting_enter = None;
         }
-        if self.layout.zoomed == Some(active_id) {
+        if let Some(r) = self.runner.as_mut().filter(|r| r.pane == id) {
+            r.stop();
+        }
+        if self.tab.panes().iter().any(|p| p.id == id) {
+            if self.tab.panes().len() == 1 {
+                self.close_tab();
+                return;
+            }
+            if self.active_pane_id() == Some(id) {
+                self.prompt = PromptState::Normal;
+            }
+            close_in(&mut self.tab, &mut self.layout, id);
+            return;
+        }
+        if let Some(i) = self.parked.iter().position(|s| s.tab.panes().iter().any(|p| p.id == id)) {
+            let slot = &mut self.parked[i];
+            if slot.tab.panes().len() > 1 {
+                close_in(&mut slot.tab, &mut slot.layout, id);
+            } else {
+                let slot = self.parked.remove(i);
+                slot.tab.panes().iter().for_each(Pane::hangup);
+                if i < self.active_tab {
+                    self.active_tab -= 1;
+                }
+            }
+        }
+    }
+
+    // ---- Panes ------------------------------------------------------------
+
+    pub fn focus_side(&mut self, side: Side) {
+        if let Some(next) = self.active_pane_id().and_then(|id| self.layout.layout.neighbour(id, side)) {
             self.layout.unzoom();
+            self.tab.focus_pane(next);
+        }
+    }
+
+    /// Trade places with the pane on that side, keeping the focus.
+    pub fn move_pane(&mut self, side: Side) {
+        if let Some(id) = self.active_pane_id() {
+            if let Some(other) = self.layout.layout.neighbour(id, side) {
+                self.layout.layout.swap(id, other);
+            }
+        }
+    }
+
+    /// Push the border on that side outward; if that side is the edge of
+    /// the window, pull the opposite border inward instead.
+    pub fn resize_pane(&mut self, side: Side) {
+        let Some(id) = self.active_pane_id() else { return };
+        let opposite = match side {
+            Side::Left => Side::Right,
+            Side::Right => Side::Left,
+            Side::Up => Side::Down,
+            Side::Down => Side::Up,
+        };
+        if !self.layout.layout.grow(id, side, 0.04) {
+            self.layout.layout.grow(id, opposite, -0.04);
+        }
+    }
+
+    pub fn arrange(&mut self, preset: Preset) {
+        if let Some(layout) = Layout::preset(preset, &self.layout.layout.leaves()) {
+            self.layout = LayoutState::new(layout);
         }
     }
 
@@ -397,7 +783,34 @@ impl App {
     ///    don't change the buffer's content, only where the next typed
     ///    character lands.
     pub fn handle_key(&mut self, key: Key, mods: Modifiers) {
-        if let PromptState::Confirming { pending_line, .. } = self.prompt.clone() {
+        if let Some(waiting) = self.waiting_enter.as_mut() {
+            waiting.keys.push((key, mods));
+            return;
+        }
+        if let Some(id) = self.active_pane_id().filter(|id| self.ended(*id).is_some()) {
+            match key {
+                Key::Enter => self.restart_pane(id),
+                Key::Escape => self.close_pane(id),
+                Key::Char('d') if mods.ctrl => self.close_pane(id),
+                _ => {}
+            }
+            return;
+        }
+        if let PromptState::Confirming { pending_line, phrase, typed, .. } = self.prompt.clone() {
+            if let (Some(phrase), false) = (&phrase, key == Key::Escape) {
+                match key {
+                    Key::Char(c) if !mods.ctrl && !mods.alt => self.type_phrase(|t| t.push(c)),
+                    Key::Backspace => self.type_phrase(|t| {
+                        t.pop();
+                    }),
+                    Key::Enter if typed.eq_ignore_ascii_case(phrase) => {
+                        self.send_confirmed_line(&pending_line);
+                        self.prompt = PromptState::Normal;
+                    }
+                    _ => {}
+                }
+                return;
+            }
             match key {
                 Key::Char('y') | Key::Char('Y') => {
                     self.send_confirmed_line(&pending_line);
@@ -454,32 +867,51 @@ impl App {
             return;
         }
 
-        let Some(id) = self.active_pane_id() else { return };
+        for id in self.input_panes() {
+            self.key_to_pane(id, key, mods);
+        }
+        if is_enter(key, mods) {
+            self.submit_lines();
+        }
+    }
 
+    /// The panes typing goes to: the active one, or all of the tab's.
+    fn input_panes(&self) -> Vec<u64> {
+        match self.active_pane_id() {
+            Some(_) if self.broadcast => self.tab.panes().iter().map(|p| p.id).filter(|id| self.ended(*id).is_none()).collect(),
+            Some(id) => vec![id],
+            None => Vec::new(),
+        }
+    }
+
+    fn type_phrase(&mut self, change: impl FnOnce(&mut String)) {
+        if let PromptState::Confirming { typed, .. } = &mut self.prompt {
+            change(typed);
+        }
+    }
+
+    /// One key other than Enter for one pane: forward it and follow along
+    /// in the local copy of the line.
+    fn key_to_pane(&mut self, id: u64, key: Key, mods: Modifiers) {
+        if is_enter(key, mods) {
+            return;
+        }
         match key {
             Key::Char(c) if mods.is_none() => {
                 self.pending_lines.entry(id).or_default().push(c);
                 self.forward_raw(id, key, mods);
             }
-            Key::Backspace => {
+            Key::Backspace if !mods.ctrl && !mods.alt => {
                 if let Some(line) = self.pending_lines.get_mut(&id) {
                     line.pop();
                 }
                 self.forward_raw(id, key, mods);
             }
-            Key::Char('c') if mods.ctrl => {
+            Key::Char('c' | 'u') if mods.ctrl => {
                 self.pending_lines.insert(id, String::new());
                 self.desynced_lines.remove(&id);
                 self.forward_raw(id, key, mods);
             }
-            Key::Char('u') if mods.ctrl => {
-                self.pending_lines.insert(id, String::new());
-                self.desynced_lines.remove(&id);
-                self.forward_raw(id, key, mods);
-            }
-            Key::Enter => self.submit_active_line(id),
-            Key::Char('m') if mods.ctrl => self.submit_active_line(id),
-            Key::Char('j') if mods.ctrl => self.submit_active_line(id),
             _ => {
                 if line_buffer_mutation(key, mods) {
                     self.pending_lines.remove(&id);
@@ -491,36 +923,216 @@ impl App {
     }
 
     /// The Enter gate, shared by Enter, Ctrl+M, and Ctrl+J (all three are
-    /// accept-line to a readline-based shell). Uses the pane's own
-    /// `confirmation_threshold` rather than a hardcoded level, so profile
-    /// sensitivity settings actually apply.
-    fn submit_active_line(&mut self, id: u64) {
-        if self.desynced_lines.contains(&id) {
-            // We don't know what the shell's buffer holds (shell-side
-            // edits happened), so there is nothing to analyze — require an
-            // explicit confirmation before the Enter reaches the shell.
-            self.prompt = PromptState::ConfirmingUnknown;
+    /// accept-line to a readline-based shell). Uses each pane's own
+    /// `confirmation_threshold` rather than a hardcoded level, so the
+    /// sensitivity setting applies.
+    ///
+    /// What Enter would run comes from the local copy of the line while it
+    /// can be trusted. After history recall or completion it can't, and the
+    /// line is read off the screen instead, once the shell has stopped
+    /// drawing (see `gate`). Only when that isn't possible either is the
+    /// user asked about a line nobody can see.
+    fn submit_lines(&mut self) {
+        let Some(active) = self.active_pane_id() else { return };
+        // A program reading a password shows nothing and runs nothing.
+        if self.tab.active_pane().is_some_and(|p| p.input_hidden()) && !self.broadcast {
+            self.accept(active, None);
             return;
         }
-        let line = self.pending_lines.entry(id).or_default().clone();
-        let threshold = self
-            .tab
-            .panes()
-            .iter()
-            .find(|p| p.id == id)
-            .map(|p| p.confirmation_threshold)
-            .unwrap_or(Risk::Medium);
-        let report = ut_safety::analyze(&line, &self.privilege);
-        let blocks = report.highest_risk().map(|r| r >= threshold).unwrap_or(false);
-        if blocks && !line.trim().is_empty() {
-            self.prompt = PromptState::Confirming { pending_line: line, report_summary: summarize(&report) };
-        } else {
-            self.forward_raw(id, Key::Enter, Modifiers::none());
-            self.pending_lines.insert(id, String::new());
-            self.desynced_lines.remove(&id);
-            if !line.trim().is_empty() {
-                self.notify_plugins_of_command(&line);
+        let panes = self.input_panes();
+        if panes.iter().any(|id| self.desynced_lines.contains(id)) {
+            let readable = panes.iter().filter(|id| self.desynced_lines.contains(id)).all(|id| self.can_read_screen(*id));
+            if readable {
+                self.waiting_enter = Some(WaitingEnter { pane: active, since: Instant::now(), keys: Vec::new() });
+            } else {
+                self.prompt = PromptState::ConfirmingUnknown;
             }
+            return;
+        }
+        self.check_and_submit(&panes);
+    }
+
+    /// Is there a line on screen the Enter check could read?
+    fn can_read_screen(&self, id: u64) -> bool {
+        let Some(t) = self.grid_for(id) else { return false };
+        t.blocks.state != ShellState::Unknown || t.is_alternate_screen() || !t.cursor_line_text().is_empty()
+    }
+
+    fn settle_waiting_enter(&mut self) {
+        let Some(waiting) = &self.waiting_enter else { return };
+        let quiet = self.input_panes().iter().all(|id| self.states.get(id).is_none_or(|s| s.last_output.elapsed() > QUIET));
+        if waiting.since.elapsed() < QUIET || (!quiet && waiting.since.elapsed() < QUIET_LIMIT) {
+            return;
+        }
+        let Some(waiting) = self.waiting_enter.take() else { return };
+        if self.active_pane_id() != Some(waiting.pane) {
+            return;
+        }
+        let panes = self.input_panes();
+        self.check_and_submit(&panes);
+        for (key, mods) in waiting.keys {
+            self.handle_key(key, mods);
+        }
+    }
+
+    /// What Enter would run in a pane, and whether to ask first.
+    fn risk_in(&self, id: u64) -> (Option<String>, Option<(String, Report)>) {
+        let Some(pane) = self.tab.panes().iter().find(|p| p.id == id) else { return (None, None) };
+        let threshold = pane.confirmation_threshold;
+        let mut context = self.privilege.clone();
+        let here = process::context(pane.foreground_pid());
+        if here.is_remote || here.privilege != ut_safety::Privilege::Normal {
+            context = here;
+        }
+        let risky = |text: &str| {
+            let report = ut_safety::analyze(text, &context);
+            report.highest_risk().is_some_and(|r| r >= threshold).then(|| (text.to_string(), report))
+        };
+        if !self.desynced_lines.contains(&id) {
+            let line = self.pending_lines.get(&id).cloned().unwrap_or_default();
+            let found = if line.trim().is_empty() { None } else { risky(&line) };
+            return (Some(line), found);
+        }
+        match pane.terminal.command_line() {
+            // The shell says where the line starts, but any program can
+            // fake that mark, so the whole screen line is checked too.
+            Some(line) => {
+                let found = risky(&line).or_else(|| gate::suspicious_part(&pane.terminal.cursor_line_text(), &context, threshold));
+                (Some(line), found)
+            }
+            None => (None, gate::suspicious_part(&pane.terminal.cursor_line_text(), &context, threshold)),
+        }
+    }
+
+    fn check_and_submit(&mut self, panes: &[u64]) {
+        let mut lines = Vec::new();
+        for &id in panes {
+            let (line, found) = self.risk_in(id);
+            if let Some((text, report)) = found {
+                let phrase = (self.options.type_to_confirm && report.requires_type_to_confirm()).then(|| "yes".to_string());
+                self.prompt = PromptState::Confirming { pending_line: text, report_summary: summarize(&report), phrase, typed: String::new() };
+                return;
+            }
+            lines.push((id, line));
+        }
+        for (id, line) in lines {
+            self.accept(id, line);
+        }
+    }
+
+    /// Send the Enter keystroke; the line's characters are in the shell
+    /// already. `line` is what it runs, when that's known.
+    fn accept(&mut self, id: u64, line: Option<String>) {
+        self.forward_raw(id, Key::Enter, Modifiers::none());
+        self.pending_lines.insert(id, String::new());
+        self.desynced_lines.remove(&id);
+        let Some(line) = line.filter(|l| !l.trim().is_empty()) else { return };
+        self.notify_plugins_of_command(&line);
+        // Shells with marks report commands themselves, with their result.
+        if self.grid_for(id).is_some_and(|t| t.blocks.state == ShellState::Unknown && !t.is_alternate_screen()) {
+            self.remember(id, &line, None, None, None);
+        }
+    }
+
+    // ---- Commands from the app itself ---------------------------------------
+
+    /// Type a command into the active shell. With `submit`, Enter follows,
+    /// through the same check as if the user had typed it all. Refused
+    /// while something else is running there.
+    pub fn type_command(&mut self, command: &str, submit: bool) -> Result<(), String> {
+        let id = self.active_pane_id().ok_or("no shell is open")?;
+        self.type_command_in(id, command, submit)
+    }
+
+    fn type_command_in(&mut self, id: u64, command: &str, submit: bool) -> Result<(), String> {
+        if self.prompt.is_prompting() || self.waiting_enter.is_some() {
+            return Err("answer the question first".into());
+        }
+        if self.ended(id).is_some() {
+            return Err("the program in this pane has ended".into());
+        }
+        let Some(pane) = self.tab.panes().iter().find(|p| p.id == id) else { return Err("the pane isn't in this tab".into()) };
+        let marked = pane.terminal.blocks.state;
+        let busy = marked == ShellState::Running || pane.terminal.is_alternate_screen() || pane.input_hidden() || (marked == ShellState::Unknown && self.running_in(id).is_some());
+        if busy {
+            return Err("another program is running in this pane".into());
+        }
+        let command = sanitize_paste(command.trim());
+        if command.contains('\r') {
+            return Err("it has more than one line".into());
+        }
+        // Whatever was half typed would become part of the command.
+        self.key_to_pane(id, Key::Char('u'), Modifiers::ctrl());
+        if let Some(pane) = self.tab.panes_mut().iter_mut().find(|p| p.id == id) {
+            pane.terminal.scroll_view_to_bottom();
+            let _ = pane.write_raw(command.as_bytes());
+        }
+        self.pending_lines.insert(id, command);
+        self.tab.focus_pane(id);
+        if submit {
+            self.check_and_submit(&[id]);
+        }
+        Ok(())
+    }
+
+    /// Run a workflow in the active pane.
+    pub fn start_workflow(&mut self, workflow: ut_plugin_workflow::Workflow) -> Result<(), String> {
+        let id = self.active_pane_id().ok_or("no shell is open")?;
+        if self.runner.as_ref().is_some_and(|r| !r.is_finished()) {
+            return Err("another workflow is still running".into());
+        }
+        if workflow.steps.is_empty() {
+            return Err("it has no steps yet".into());
+        }
+        if self.grid_for(id).is_some_and(|t| t.blocks.state != ShellState::Prompt) {
+            return Err("the shell here has to be waiting for a command, and be Bash, Zsh or Fish".into());
+        }
+        self.runner = Some(Runner::new(workflow, id));
+        Ok(())
+    }
+
+    fn advance_workflow(&mut self) {
+        let Some(runner) = self.runner.as_mut() else { return };
+        // The user is being asked about a step, or looks at another tab.
+        if self.prompt.is_prompting() || !self.tab.panes().iter().any(|p| p.id == runner.pane) {
+            return;
+        }
+        let pane = runner.pane;
+        let name = runner.workflow.name.clone();
+        // The next prompt has to be drawn before more is typed.
+        let at_prompt = self.tab.panes().iter().any(|p| p.id == pane && p.terminal.blocks.state == ShellState::Prompt && p.terminal.command_line().is_some());
+        if runner.is_finished() {
+            let ok = runner.succeeded();
+            if !std::mem::replace(&mut runner.reported, true) {
+                self.events.push(Event::WorkflowFinished { name, ok });
+            }
+            return;
+        }
+        if !runner.is_running() && !at_prompt {
+            return;
+        }
+        match runner.poll(Instant::now()) {
+            Next::Submit(command) => {
+                if let Err(why) = self.type_command_in(pane, &command, true) {
+                    if let Some(r) = self.runner.as_mut() {
+                        r.stop();
+                    }
+                    self.events.push(Event::Notice(format!("\"{name}\" stopped: {why}")));
+                }
+            }
+            Next::Interrupt => self.key_to_pane(pane, Key::Char('c'), Modifiers::ctrl()),
+            Next::Wait | Next::Finished { .. } => {}
+        }
+    }
+
+    fn run_startup_commands(&mut self) {
+        if self.startup.is_empty() || self.prompt.is_prompting() {
+            return;
+        }
+        let ready = self.startup.iter().position(|(id, _)| self.tab.panes().iter().any(|p| p.id == *id && p.terminal.command_line().is_some()));
+        if let Some(i) = ready {
+            let (id, command) = self.startup.remove(i);
+            let _ = self.type_command_in(id, &command, true);
         }
     }
 
@@ -529,9 +1141,15 @@ impl App {
     /// (readline/ZLE kill-whole-line) to erase it there too — otherwise
     /// the "cancelled" command runs on the next bare Enter.
     fn cancel_pending_line(&mut self, id: u64) {
-        self.forward_raw(id, Key::Char('u'), Modifiers::ctrl());
-        self.pending_lines.insert(id, String::new());
-        self.desynced_lines.remove(&id);
+        for id in if self.broadcast { self.input_panes() } else { vec![id] } {
+            self.forward_raw(id, Key::Char('u'), Modifiers::ctrl());
+            self.pending_lines.insert(id, String::new());
+            self.desynced_lines.remove(&id);
+        }
+        // Saying no to a workflow's step stops the workflow.
+        if let Some(r) = self.runner.as_mut().filter(|r| r.pane == id) {
+            r.stop();
+        }
     }
 
     /// Send a line the user explicitly confirmed. The characters are
@@ -539,14 +1157,26 @@ impl App {
     /// only the Enter keystroke goes out — re-sending the text would make
     /// the shell execute the command twice (concatenated, as one line).
     fn send_confirmed_line(&mut self, line: &str) {
-        let Some(id) = self.active_pane_id() else { return };
-        if let Some(pane) = self.tab.panes_mut().iter_mut().find(|p| p.id == id) {
-            let _ = pane.write_raw(b"\r");
+        self.note_confirmed(line);
+        for id in self.input_panes() {
+            self.accept(id, Some(line.to_string()));
         }
-        self.pending_lines.insert(id, String::new());
-        self.desynced_lines.remove(&id);
-        if !line.trim().is_empty() {
-            self.notify_plugins_of_command(line);
+    }
+
+    /// Keep a list of the risky commands the user said yes to.
+    fn note_confirmed(&self, line: &str) {
+        let Some(path) = &self.options.audit_log else { return };
+        if self.active_pane_id().is_some_and(|id| self.is_private(id)) {
+            return;
+        }
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let when = ut_grid::blocks::now_ms() / 1000;
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if let Ok(mut f) = std::fs::OpenOptions::new().append(true).create(true).mode(0o600).open(path) {
+            let _ = writeln!(f, "{when}\t{}\t{}", self.active_folder().unwrap_or_default(), ut_secrets::redact(line).replace('\n', " "));
         }
     }
 
@@ -810,6 +1440,9 @@ impl App {
     /// tab's name.
     pub fn tab_titles(&self) -> Vec<(String, bool)> {
         let label = |tab: &Tab| {
+            if tab.named {
+                return tab.name.clone();
+            }
             tab.active_pane().map(|p| p.terminal.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| tab.name.clone())
         };
         let mut out: Vec<(String, bool)> = self.parked.iter().map(|slot| (label(&slot.tab), false)).collect();
@@ -818,15 +1451,35 @@ impl App {
     }
 
     /// Open a new tab with one shell, right after the current one, and
-    /// show it.
+    /// show it. It starts in the folder the current one is in.
     pub fn new_tab(&mut self, cols: u16, rows: u16) -> std::io::Result<()> {
-        let pane_id = self.next_id;
-        let pane = Pane::spawn(pane_id, cols, rows, None, self.privilege.clone())?;
-        pane.set_nonblocking(true)?;
-        self.next_id += 1;
+        let folder = self.active_folder();
+        self.new_tab_in(cols, rows, folder)
+    }
+
+    pub fn new_tab_in(&mut self, cols: u16, rows: u16, folder: Option<String>) -> std::io::Result<()> {
+        let pane = spawn_shell(self.next_id, cols, rows, folder, &self.options)?;
+        self.show_new_tab(pane, None, None);
+        Ok(())
+    }
+
+    /// Open a tab running one program instead of a shell: an ssh
+    /// connection, a kept session.
+    pub fn new_program_tab(&mut self, name: &str, program: &str, args: &[String], cols: u16, rows: u16) -> std::io::Result<()> {
+        let options = SpawnOptions { program: program.into(), args: args.to_vec(), ..Default::default() };
+        let pane = spawn_program(self.next_id, cols, rows, &options, &self.options)?;
+        self.show_new_tab(pane, Some(options), Some(name));
+        Ok(())
+    }
+
+    fn show_new_tab(&mut self, pane: Pane, program: Option<SpawnOptions>, name: Option<&str>) {
+        let pane_id = pane.id;
+        self.next_id = self.next_id.max(pane_id) + 1;
+        self.states.insert(pane_id, PaneState::new(program));
         let tab_id = self.next_tab_id;
         self.next_tab_id += 1;
-        let mut tab = Tab::new(tab_id, format!("shell {tab_id}"));
+        let mut tab = Tab::new(tab_id, name.map(str::to_string).unwrap_or_else(|| format!("shell {tab_id}")));
+        tab.named = name.is_some();
         tab.add_pane(pane);
         let old = TabSlot {
             tab: std::mem::replace(&mut self.tab, tab),
@@ -834,8 +1487,132 @@ impl App {
         };
         self.parked.insert(self.active_tab, old);
         self.active_tab += 1;
+        self.leave_tab();
+    }
+
+    /// What belongs to the tab that was on screen: a held-back question is
+    /// dropped with nothing sent, and so is an Enter that was waiting.
+    fn leave_tab(&mut self) {
         self.prompt = PromptState::Normal;
-        Ok(())
+        self.waiting_enter = None;
+        self.divider_drag = None;
+        self.broadcast = false;
+        self.find = None;
+    }
+
+    pub fn rename_tab(&mut self, index: usize, name: &str) {
+        if let Some(tab) = self.tab_at_mut(index) {
+            tab.named = !name.trim().is_empty();
+            if tab.named {
+                tab.name = name.trim().to_string();
+            }
+        }
+    }
+
+    pub fn set_tab_color(&mut self, index: usize, color: Option<u8>) {
+        if let Some(tab) = self.tab_at_mut(index) {
+            tab.color = color;
+        }
+    }
+
+    pub fn tab_color(&self, index: usize) -> Option<u8> {
+        self.tab_at(index).and_then(|t| t.color)
+    }
+
+    /// Move the tab on screen to another place in the bar.
+    pub fn move_tab(&mut self, to: usize) {
+        self.active_tab = to.min(self.parked.len());
+    }
+
+    /// Open the tab closed last again: its folders and splits, new shells.
+    pub fn reopen_tab(&mut self, cols: u16, rows: u16) {
+        if let Some(tab) = self.closed.pop_back() {
+            self.open_snapshot_tab(&tab, cols, rows);
+        }
+    }
+
+    pub fn can_reopen(&self) -> bool {
+        !self.closed.is_empty()
+    }
+
+    pub fn duplicate_tab(&mut self, cols: u16, rows: u16) {
+        let copy = self.snapshot_tab(&self.tab, &self.layout);
+        self.open_snapshot_tab(&copy, cols, rows);
+    }
+
+    fn snapshot_tab(&self, tab: &Tab, layout: &LayoutState) -> TabSnapshot {
+        let ids: Vec<u64> = tab.panes().iter().map(|p| p.id).collect();
+        let place = |id: u64| ids.iter().position(|i| *i == id).unwrap_or(0) as u64;
+        TabSnapshot {
+            name: tab.named.then(|| tab.name.clone()),
+            color: tab.color,
+            panes: ids.iter().map(|id| PaneSnapshot { folder: self.folder_of(*id), command: None }).collect(),
+            layout: Some(snapshot::renumber(&layout.layout, &place)),
+            active: tab.active_pane().map(|p| place(p.id) as usize).unwrap_or(0),
+        }
+    }
+
+    /// Everything open now, for restoring later.
+    pub fn snapshot(&self) -> Snapshot {
+        let mut tabs: Vec<TabSnapshot> = self.parked.iter().map(|s| self.snapshot_tab(&s.tab, &s.layout)).collect();
+        tabs.insert(self.active_tab, self.snapshot_tab(&self.tab, &self.layout));
+        Snapshot { tabs, active: self.active_tab }
+    }
+
+    /// Open a saved arrangement next to what's there. With `replace`, the
+    /// tabs open before are closed.
+    pub fn restore(&mut self, saved: &Snapshot, cols: u16, rows: u16, replace: bool) {
+        let before = self.tab_count();
+        self.select_tab(before - 1);
+        let opened = saved.tabs.iter().filter(|t| self.open_snapshot_tab(t, cols, rows)).count();
+        if opened == 0 {
+            return;
+        }
+        if replace {
+            for _ in 0..before {
+                self.select_tab(0);
+                self.close_tab();
+            }
+            self.closed.clear();
+            self.select_tab(saved.active);
+        } else {
+            self.select_tab(before + saved.active);
+        }
+    }
+
+    fn open_snapshot_tab(&mut self, saved: &TabSnapshot, cols: u16, rows: u16) -> bool {
+        let folder = |p: &PaneSnapshot| p.folder.clone().filter(|f| Path::new(f).is_dir());
+        let Some(first) = saved.panes.first() else { return false };
+        if self.new_tab_in(cols, rows, folder(first)).is_err() {
+            return false;
+        }
+        let mut ids: Vec<u64> = self.active_pane_id().into_iter().collect();
+        for p in &saved.panes[1..] {
+            let id = self.next_id;
+            if let Ok(pane) = spawn_shell(id, cols, rows, folder(p), &self.options) {
+                self.next_id += 1;
+                self.states.insert(id, PaneState::new(None));
+                self.tab.add_pane(pane);
+                ids.push(id);
+            }
+        }
+        for (id, p) in ids.iter().zip(&saved.panes) {
+            if let Some(command) = p.command.clone().filter(|c| !c.trim().is_empty()) {
+                self.startup.push((*id, command));
+            }
+        }
+        let layout = saved.layout.as_ref().filter(|_| ids.len() == saved.panes.len()).map(|l| snapshot::renumber(l, &|i| ids[i as usize])).or_else(|| Layout::preset(Preset::Grid, &ids));
+        if let Some(layout) = layout {
+            self.layout = LayoutState::new(layout);
+        }
+        if let Some(id) = ids.get(saved.active) {
+            self.tab.focus_pane(*id);
+        }
+        if let Some(name) = &saved.name {
+            self.rename_tab(self.active_tab, name);
+        }
+        self.tab.color = saved.color;
+        true
     }
 
     /// Show tab `index` (0-based, tab-bar order). Out-of-range is ignored.
@@ -852,10 +1629,7 @@ impl App {
         self.tab = next.tab;
         self.layout = next.layout;
         self.active_tab = index;
-        // A held-back question belongs to the tab it was asked in; leaving
-        // the tab cancels it (nothing is sent).
-        self.prompt = PromptState::Normal;
-        self.divider_drag = None;
+        self.leave_tab();
     }
 
     pub fn next_tab(&mut self) {
@@ -869,10 +1643,18 @@ impl App {
     /// Close the tab on screen and every shell in it. Closing the last tab
     /// quits.
     pub fn close_tab(&mut self) {
+        self.closed.push_back(self.snapshot_tab(&self.tab, &self.layout));
+        if self.closed.len() > 20 {
+            self.closed.pop_front();
+        }
         for pane in self.tab.panes() {
             pane.hangup();
             self.pending_lines.remove(&pane.id);
             self.desynced_lines.remove(&pane.id);
+            self.states.remove(&pane.id);
+            if let Some(r) = self.runner.as_mut().filter(|r| r.pane == pane.id) {
+                r.stop();
+            }
         }
         if self.parked.is_empty() {
             self.should_quit = true;
@@ -883,9 +1665,93 @@ impl App {
         self.tab = next.tab;
         self.layout = next.layout;
         self.active_tab = index;
-        self.prompt = PromptState::Normal;
-        self.divider_drag = None;
+        self.leave_tab();
     }
+
+    // ---- Search -------------------------------------------------------------
+
+    /// Search the active pane for what's in `find`, and show the hit.
+    pub fn run_find(&mut self) {
+        let Some(mut find) = self.find.take() else { return };
+        if let Some(pane) = self.tab.active_pane_mut() {
+            find.run(&pane.terminal);
+            if let Some(hit) = find.hits.get(find.current) {
+                pane.terminal.scroll_to_line(hit.line);
+            }
+        }
+        self.find = Some(find);
+    }
+
+    pub fn find_step(&mut self, forward: bool) {
+        let Some(mut find) = self.find.take() else { return };
+        find.step(forward);
+        if let (Some(hit), Some(pane)) = (find.hits.get(find.current), self.tab.active_pane_mut()) {
+            pane.terminal.scroll_to_line(hit.line);
+        }
+        self.find = Some(find);
+    }
+
+    /// Jump to the prompt before (or after) the top of the view.
+    pub fn jump_to_command(&mut self, back: bool) {
+        let Some(pane) = self.tab.active_pane_mut() else { return };
+        let t = &mut pane.terminal;
+        let top = t.view_line_number(0);
+        let mut lines: Vec<u64> = t.blocks.all().iter().map(|b| b.id).collect::<Vec<_>>().into_iter().filter_map(|id| t.block_line(id)).collect();
+        lines.sort_unstable();
+        let target = if back { lines.iter().rev().find(|&&l| l < top) } else { lines.iter().find(|&&l| l > top) };
+        let bottom = t.grid().lines_pushed();
+        if let Some(&line) = target {
+            let wanted = bottom.saturating_sub(line) as isize;
+            t.scroll_view(wanted - t.view_offset() as isize);
+        }
+    }
+}
+
+/// Take one pane out of a tab that keeps others.
+fn close_in(tab: &mut Tab, layout: &mut LayoutState, id: u64) {
+    if let Some(pane) = tab.close_pane(id) {
+        pane.hangup();
+    }
+    let current = std::mem::replace(&mut layout.layout, Layout::Leaf(u64::MAX));
+    if let Some(next) = current.close(id) {
+        layout.layout = next;
+    }
+    if layout.zoomed == Some(id) {
+        layout.unzoom();
+    }
+}
+
+fn is_enter(key: Key, mods: Modifiers) -> bool {
+    key == Key::Enter || (matches!(key, Key::Char('m' | 'j')) && mods.ctrl)
+}
+
+/// Start a shell pane with the user's settings. Always non-blocking: every
+/// pane is polled by one loop, and a blocking read would stall them all.
+fn spawn_shell(id: u64, cols: u16, rows: u16, folder: Option<String>, options: &Options) -> std::io::Result<Pane> {
+    let shell = options.shell.clone().or_else(|| std::env::var("SHELL").ok()).filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into());
+    let plain = || ut_shell::Launch { args: Vec::new(), env: vec![("TERM".into(), "xterm-256color".into()), ("COLORTERM".into(), "truecolor".into())] };
+    // If the setup files can't be written the shell still has to open.
+    let launch = options.shell_setup.as_deref().and_then(|dir| ut_shell::launch(&shell, dir).ok()).unwrap_or_else(plain);
+    let mut env = launch.env;
+    env.extend(options.env.iter().cloned());
+    let home = || std::env::var("HOME").ok();
+    let cwd = folder.filter(|f| Path::new(f).is_dir()).or_else(|| options.folder.clone()).or_else(home);
+    let spawn = SpawnOptions { program: shell, args: launch.args, env, cwd };
+    let mut pane = Pane::spawn_with(id, &spawn, cols, rows, PrivilegeContext::local_normal_user())?;
+    pane.confirmation_threshold = options.threshold;
+    pane.terminal.set_scrollback_limit(options.scrollback);
+    pane.set_nonblocking(true)?;
+    Ok(pane)
+}
+
+fn spawn_program(id: u64, cols: u16, rows: u16, program: &SpawnOptions, options: &Options) -> std::io::Result<Pane> {
+    let mut spawn = program.clone();
+    spawn.env.extend([("TERM".to_string(), "xterm-256color".to_string()), ("COLORTERM".to_string(), "truecolor".to_string())]);
+    let mut pane = Pane::spawn_with(id, &spawn, cols, rows, PrivilegeContext::local_normal_user())?;
+    pane.confirmation_threshold = options.threshold;
+    pane.terminal.set_scrollback_limit(options.scrollback);
+    pane.set_nonblocking(true)?;
+    Ok(pane)
 }
 
 /// Build the report for a program that turned mouse reporting on, if this
@@ -1480,7 +2346,7 @@ mod tests {
             name: "Echo Fixture".into(),
             version: "1.0.0".into(),
             author: "test".into(),
-            requested_capabilities: vec![],
+            requested_capabilities: vec!["read_output".into(), "read_commands".into()],
             artifact_sha256: hash_artifact(&bytes),
         };
         let signed = keypair.sign(manifest);

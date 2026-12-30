@@ -17,6 +17,7 @@
 //! outlive any particular window because nothing about `Pane`/`Tab`/
 //! `Workspace` depends on `ut-ui`.
 
+use std::cell::RefCell;
 use std::io;
 use ut_grid::Terminal;
 use ut_pty::{Pty, PtyExitStatus, PtySize};
@@ -47,20 +48,92 @@ pub struct Pane {
     /// sensitivity settings" — a beginner profile might set this to `Low`,
     /// an advanced-user profile to `Critical` ("Advanced-user warning bypass").
     pub confirmation_threshold: Risk,
+    /// Input the program hasn't taken yet. The kernel's buffer holds about
+    /// 4 KB; anything over that waits here instead of being lost.
+    outbox: RefCell<Vec<u8>>,
+}
+
+/// How to start a pane's program.
+#[derive(Debug, Clone, Default)]
+pub struct SpawnOptions {
+    pub program: String,
+    pub args: Vec<String>,
+    /// Added to (or replacing) this process's own variables.
+    pub env: Vec<(String, String)>,
+    pub cwd: Option<String>,
 }
 
 impl Pane {
-    /// Spawn a new shell in a freshly created PTY.
-    pub fn spawn(id: u64, cols: u16, rows: u16, cwd: Option<&str>, privilege: PrivilegeContext) -> io::Result<Self> {
-        let pty = Pty::spawn_shell(PtySize::new(cols, rows), cwd)?;
-        Ok(Pane {
+    /// Spawn a program with everything spelled out.
+    pub fn spawn_with(id: u64, options: &SpawnOptions, cols: u16, rows: u16, privilege: PrivilegeContext) -> io::Result<Self> {
+        let args: Vec<&str> = options.args.iter().map(String::as_str).collect();
+        let env: Vec<(&str, &str)> = options.env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        let pty = Pty::spawn(&options.program, &args, PtySize::new(cols, rows), options.cwd.as_deref(), &env)?;
+        Ok(Self::around(id, pty, cols, rows, privilege))
+    }
+
+    fn around(id: u64, pty: Pty, cols: u16, rows: u16, privilege: PrivilegeContext) -> Self {
+        Pane {
             id,
             pty,
             terminal: Terminal::new(cols as usize, rows as usize),
             title: String::new(),
             privilege,
             confirmation_threshold: Risk::Medium,
-        })
+            outbox: RefCell::new(Vec::new()),
+        }
+    }
+
+    /// See [`Pty::input_hidden`].
+    pub fn input_hidden(&self) -> bool {
+        self.pty.input_hidden()
+    }
+
+    /// See [`Pty::foreground_pid`].
+    pub fn foreground_pid(&self) -> Option<i32> {
+        self.pty.foreground_pid()
+    }
+
+    pub fn shell_pid(&self) -> i32 {
+        self.pty.pid()
+    }
+
+    /// Hand waiting input to the program, as much as it takes now.
+    fn flush(&self) -> io::Result<()> {
+        let mut outbox = self.outbox.borrow_mut();
+        while !outbox.is_empty() {
+            match self.pty.write(&outbox) {
+                Ok(n) => {
+                    outbox.drain(..n);
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(()),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => {
+                    outbox.clear();
+                    return Err(e);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Feed output to the terminal and send back the answers it has for
+    /// programs that asked something.
+    fn take_in(&mut self, data: &[u8]) {
+        self.terminal.feed(data);
+        let replies = self.terminal.take_replies();
+        if !replies.is_empty() {
+            let _ = self.pty_write(&replies);
+        }
+        if let Some(title) = self.title_from_terminal() {
+            self.title = title;
+        }
+    }
+
+    /// Spawn a new shell in a freshly created PTY.
+    pub fn spawn(id: u64, cols: u16, rows: u16, cwd: Option<&str>, privilege: PrivilegeContext) -> io::Result<Self> {
+        let pty = Pty::spawn_shell(PtySize::new(cols, rows), cwd)?;
+        Ok(Self::around(id, pty, cols, rows, privilege))
     }
 
     /// Spawn a specific program (not the login shell) behind a PTY. This
@@ -78,14 +151,7 @@ impl Pane {
         privilege: PrivilegeContext,
     ) -> io::Result<Self> {
         let pty = Pty::spawn(program, args, PtySize::new(cols, rows), cwd, &[])?;
-        Ok(Pane {
-            id,
-            pty,
-            terminal: Terminal::new(cols as usize, rows as usize),
-            title: String::new(),
-            privilege,
-            confirmation_threshold: Risk::Medium,
-        })
+        Ok(Self::around(id, pty, cols, rows, privilege))
     }
 
     /// Read whatever output is currently available (non-blocking assumed to
@@ -94,13 +160,11 @@ impl Pane {
     /// Returns `Ok(false)` once the child has exited and there's nothing
     /// left to read.
     pub fn pump_output(&mut self, buf: &mut [u8]) -> io::Result<bool> {
+        self.flush()?;
         match self.pty.read(buf) {
             Ok(0) => Ok(false),
             Ok(n) => {
-                self.terminal.feed(&buf[..n]);
-                if let Some(title) = self.title_from_terminal() {
-                    self.title = title;
-                }
+                self.take_in(&buf[..n]);
                 Ok(true)
             }
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => Ok(true),
@@ -118,13 +182,11 @@ impl Pane {
     /// caller polling this on a non-blocking pane should treat `None` as
     /// "try again shortly", not "the shell exited".
     pub fn pump_output_captured<'b>(&mut self, buf: &'b mut [u8]) -> io::Result<Option<&'b [u8]>> {
+        self.flush()?;
         match self.pty.read(buf) {
             Ok(n) => {
                 if n > 0 {
-                    self.terminal.feed(&buf[..n]);
-                    if let Some(title) = self.title_from_terminal() {
-                        self.title = title;
-                    }
+                    self.take_in(&buf[..n]);
                 }
                 Ok(Some(&buf[..n]))
             }
@@ -171,7 +233,7 @@ impl Pane {
         if blocks {
             return Ok(InputOutcome::NeedsConfirmation(report));
         }
-        self.pty.write(text.as_bytes())?;
+        self.pty_write(text.as_bytes())?;
         Ok(InputOutcome::Written)
     }
 
@@ -181,7 +243,7 @@ impl Pane {
     /// "Command cancellation guidance": the caller is expected to have
     /// implemented the actual confirmation UI, not to call this blindly).
     pub fn submit_input_forced(&mut self, text: &str) -> io::Result<()> {
-        self.pty.write(text.as_bytes())?;
+        self.pty_write(text.as_bytes())?;
         Ok(())
     }
 
@@ -205,8 +267,8 @@ impl Pane {
     }
 
     fn pty_write(&self, bytes: &[u8]) -> io::Result<()> {
-        self.pty.write(bytes)?;
-        Ok(())
+        self.outbox.borrow_mut().extend_from_slice(bytes);
+        self.flush()
     }
 
     pub fn try_wait(&mut self) -> io::Result<PtyExitStatus> {
@@ -226,13 +288,17 @@ impl Pane {
 pub struct Tab {
     pub id: u64,
     pub name: String,
+    /// The user named this tab, so programs' titles don't replace it.
+    pub named: bool,
+    /// One of the theme's sixteen colours, to tell tabs apart.
+    pub color: Option<u8>,
     panes: Vec<Pane>,
     active_pane: usize,
 }
 
 impl Tab {
     pub fn new(id: u64, name: impl Into<String>) -> Self {
-        Tab { id, name: name.into(), panes: Vec::new(), active_pane: 0 }
+        Tab { id, name: name.into(), ..Default::default() }
     }
 
     pub fn add_pane(&mut self, pane: Pane) {
@@ -433,6 +499,7 @@ mod tests {
             title: String::new(),
             privilege: PrivilegeContext::local_normal_user(),
             confirmation_threshold: Risk::Medium,
+            outbox: RefCell::new(Vec::new()),
         }
     }
 

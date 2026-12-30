@@ -31,6 +31,7 @@
 //! context object across the boundary.
 
 use std::ffi::{c_char, c_void, CStr, CString};
+use std::os::fd::{AsRawFd, FromRawFd};
 use std::path::Path;
 
 use ut_plugin_api::PluginAction;
@@ -99,6 +100,17 @@ pub unsafe fn c_to_string(ptr: *const c_char) -> String {
     CStr::from_ptr(ptr).to_string_lossy().into_owned()
 }
 
+/// Run a plugin's code so a panic in it ends the call, not the terminal:
+/// a panic that reaches an `extern "C"` boundary aborts the process.
+pub fn guarded<T>(f: impl FnOnce() -> T) -> Option<T> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).ok()
+}
+
+/// What the host is told instead of the result of a call that panicked.
+pub fn crashed() -> ut_plugin_api::PluginAction {
+    ut_plugin_api::PluginAction::ShowMessage("this plugin ran into an error and skipped a step".into())
+}
+
 /// Generates the five `extern "C"` ABI functions for a plugin crate built
 /// as a `cdylib`. `$ty` must implement `DynPlugin + Default`.
 #[macro_export]
@@ -130,7 +142,7 @@ macro_rules! export_plugin {
         #[no_mangle]
         pub unsafe extern "C" fn zohara_plugin_id(ptr: *mut ::std::ffi::c_void) -> *mut ::std::ffi::c_char {
             let instance = &*(ptr as *mut Box<dyn $crate::DynPlugin>);
-            $crate::string_to_c(instance.id())
+            $crate::string_to_c($crate::guarded(|| instance.id()).unwrap_or_default())
         }
 
         /// # Safety
@@ -143,7 +155,7 @@ macro_rules! export_plugin {
         ) -> *mut ::std::ffi::c_char {
             let instance = &mut *(ptr as *mut Box<dyn $crate::DynPlugin>);
             let command = $crate::c_to_string(command);
-            let action = instance.on_command(&command);
+            let action = $crate::guarded(|| instance.on_command(&command)).unwrap_or_else($crate::crashed);
             $crate::string_to_c($crate::encode_action(&action))
         }
 
@@ -157,7 +169,7 @@ macro_rules! export_plugin {
         ) -> *mut ::std::ffi::c_char {
             let instance = &mut *(ptr as *mut Box<dyn $crate::DynPlugin>);
             let chunk = $crate::c_to_string(chunk);
-            let action = instance.on_output(&chunk);
+            let action = $crate::guarded(|| instance.on_output(&chunk)).unwrap_or_else($crate::crashed);
             $crate::string_to_c($crate::encode_action(&action))
         }
 
@@ -206,6 +218,9 @@ pub struct LoadedPlugin {
     on_command_fn: OnStringFn,
     on_output_fn: OnStringFn,
     free_string: FreeStringFn,
+    /// What the signed manifest asked for. The host calls a plugin's hooks
+    /// only for capabilities on this list.
+    capabilities: Vec<String>,
 }
 
 // Safety: the only mutable state crossed per call is the plugin's own
@@ -216,6 +231,15 @@ pub struct LoadedPlugin {
 unsafe impl Send for LoadedPlugin {}
 
 impl LoadedPlugin {
+    /// Does the plugin's signed manifest list `capability`?
+    pub fn may(&self, capability: &str) -> bool {
+        self.capabilities.iter().any(|c| c == capability)
+    }
+
+    pub fn capabilities(&self) -> &[String] {
+        &self.capabilities
+    }
+
     pub fn id(&self) -> String {
         unsafe {
             let raw = (self.id_fn)(self.instance);
@@ -293,6 +317,7 @@ pub unsafe fn load(path: &Path) -> Result<LoadedPlugin, LoadError> {
         on_output_fn: *on_output_fn,
         free_string: *free_string,
         instance,
+        capabilities: Vec::new(),
         _lib: lib,
     })
 }
@@ -311,7 +336,35 @@ pub unsafe fn load(path: &Path) -> Result<LoadedPlugin, LoadError> {
 pub unsafe fn load_verified(path: &Path, signed: &SignedManifest, keyring: &Keyring) -> Result<LoadedPlugin, LoadError> {
     let bytes = std::fs::read(path)?;
     keyring.verify(signed, Some(&bytes)).map_err(LoadError::Rejected)?;
-    load(path)
+    // Open the very bytes that were checked, not whatever is at `path` by
+    // now: someone who can write there could swap the file in between.
+    let copy = sealed_copy(&bytes)?;
+    let mut plugin = load(Path::new(&format!("/proc/self/fd/{}", copy.as_raw_fd())))?;
+    plugin.capabilities = signed.manifest.requested_capabilities.clone();
+    Ok(plugin)
+}
+
+/// An anonymous in-memory file holding `bytes`, sealed so nothing can
+/// change it afterwards. It goes away once the library is mapped and the
+/// descriptor closed.
+fn sealed_copy(bytes: &[u8]) -> std::io::Result<std::fs::File> {
+    use std::io::Write;
+    // SAFETY: the name is a valid C string and the returned descriptor is
+    // checked before being handed to `File`, its only owner.
+    let mut file = unsafe {
+        let fd = libc::memfd_create(c"zohara-plugin".as_ptr(), libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING);
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        std::fs::File::from_raw_fd(fd)
+    };
+    file.write_all(bytes)?;
+    let seals = libc::F_SEAL_WRITE | libc::F_SEAL_SHRINK | libc::F_SEAL_GROW | libc::F_SEAL_SEAL;
+    // SAFETY: a plain fcntl on a descriptor we own.
+    if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_ADD_SEALS, seals) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(file)
 }
 
 #[cfg(test)]

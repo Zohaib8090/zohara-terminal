@@ -83,7 +83,7 @@ impl Workflow {
     }
 
     /// Substitute `{{VAR}}` placeholders in `command` from this workflow's variables.
-    fn resolve(&self, command: &str) -> String {
+    pub fn resolve(&self, command: &str) -> String {
         let mut out = command.to_string();
         for (k, v) in &self.variables {
             out = out.replace(&format!("{{{{{k}}}}}"), v);
@@ -104,7 +104,7 @@ impl StepResult {
         StepResult { exit_code: 0, timed_out: false }
     }
 
-    fn succeeded(self) -> bool {
+    pub fn succeeded(self) -> bool {
         !self.timed_out && self.exit_code == 0
     }
 }

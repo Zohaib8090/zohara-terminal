@@ -14,6 +14,13 @@ name = "ut-tui"
 path = "src/main.rs"
 
 [dependencies]
+ut-secrets = { path = "../../services/ut-secrets" }
+ut-pty = { path = "../../core/ut-pty" }
+ut-shell = { path = "../../services/ut-shell" }
+ut-search = { path = "../../services/ut-search" }
+ut-history = { path = "../../services/ut-history" }
+ut-links = { path = "../../core/ut-links" }
+ut-plugin-workflow = { path = "../../plugins/workflow" }
 ut-session = { path = "../../services/ut-session" }
 ut-grid = { path = "../../core/ut-grid" }
 ut-ui = { path = "../ut-ui" }

@@ -115,7 +115,7 @@ impl Blocks {
         let command = self.pending_command.take().or(on_screen).unwrap_or_default();
         self.state = ShellState::Running;
         let block = self.list.last_mut().filter(|b| b.started_ms.is_none())?;
-        block.command = command.trim().to_string();
+        block.command = command.trim_end().to_string();
         block.directory = directory;
         block.started_ms = Some(now_ms());
         Some(block.id)

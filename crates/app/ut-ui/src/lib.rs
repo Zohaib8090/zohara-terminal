@@ -207,12 +207,113 @@ impl Layout {
         true
     }
 
+    /// Two panes trade places.
+    pub fn swap(&mut self, a: PaneId, b: PaneId) {
+        match self {
+            Layout::Leaf(id) if *id == a => *id = b,
+            Layout::Leaf(id) if *id == b => *id = a,
+            Layout::Leaf(_) => {}
+            Layout::Split { children, .. } => children.iter_mut().for_each(|(c, _)| c.swap(a, b)),
+        }
+    }
+
+    /// Lay out `panes` in one of the ready-made arrangements.
+    pub fn preset(preset: Preset, panes: &[PaneId]) -> Option<Layout> {
+        let even = |direction, items: Vec<Layout>| {
+            let share = 1.0 / items.len() as f32;
+            Layout::Split { direction, children: items.into_iter().map(|l| (l, share)).collect() }
+        };
+        let leaves = |ids: &[PaneId]| ids.iter().map(|&id| Layout::Leaf(id)).collect::<Vec<_>>();
+        match panes {
+            [] => None,
+            [one] => Some(Layout::Leaf(*one)),
+            [first, rest @ ..] => Some(match preset {
+                Preset::Columns => even(Direction::Horizontal, leaves(panes)),
+                Preset::Rows => even(Direction::Vertical, leaves(panes)),
+                Preset::MainLeft => {
+                    let side = if rest.len() == 1 { Layout::Leaf(rest[0]) } else { even(Direction::Vertical, leaves(rest)) };
+                    Layout::Split { direction: Direction::Horizontal, children: vec![(Layout::Leaf(*first), 0.6), (side, 0.4)] }
+                }
+                Preset::Grid => {
+                    let per_row = (panes.len() as f32).sqrt().ceil() as usize;
+                    let rows: Vec<Layout> = panes
+                        .chunks(per_row)
+                        .map(|r| if r.len() == 1 { Layout::Leaf(r[0]) } else { even(Direction::Horizontal, leaves(r)) })
+                        .collect();
+                    if rows.len() == 1 { rows.into_iter().next()? } else { even(Direction::Vertical, rows) }
+                }
+            }),
+        }
+    }
+
+    /// The pane next to `from` on the given side: of those touching it
+    /// that way, the one that shares the most edge with it.
+    pub fn neighbour(&self, from: PaneId, side: Side) -> Option<PaneId> {
+        let rects = self.rects(Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 });
+        let me = rects.iter().find(|(id, _)| *id == from)?.1;
+        let close = |a: f32, b: f32| (a - b).abs() < 0.001;
+        let overlap = |a0: f32, a1: f32, b0: f32, b1: f32| a1.min(b1) - a0.max(b0);
+        rects
+            .iter()
+            .filter(|(id, _)| *id != from)
+            .filter_map(|(id, r)| {
+                let (touches, shared) = match side {
+                    Side::Left => (close(r.x + r.w, me.x), overlap(r.y, r.y + r.h, me.y, me.y + me.h)),
+                    Side::Right => (close(r.x, me.x + me.w), overlap(r.y, r.y + r.h, me.y, me.y + me.h)),
+                    Side::Up => (close(r.y + r.h, me.y), overlap(r.x, r.x + r.w, me.x, me.x + me.w)),
+                    Side::Down => (close(r.y, me.y + me.h), overlap(r.x, r.x + r.w, me.x, me.x + me.w)),
+                };
+                (touches && shared > 0.001).then_some((*id, shared))
+            })
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(id, _)| id)
+    }
+
+    /// Move the border on `side` of `target` by `delta` (a share of the
+    /// whole area; positive makes `target` larger). Returns false when
+    /// that side is the edge of the window.
+    pub fn grow(&mut self, target: PaneId, side: Side, delta: f32) -> bool {
+        let whole = Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 };
+        let Some(me) = self.rects(whole).into_iter().find(|(id, _)| *id == target).map(|(_, r)| r) else { return false };
+        let (direction, at, sign) = match side {
+            Side::Left => (Direction::Horizontal, me.x, -1.0),
+            Side::Right => (Direction::Horizontal, me.x + me.w, 1.0),
+            Side::Up => (Direction::Vertical, me.y, -1.0),
+            Side::Down => (Direction::Vertical, me.y + me.h, 1.0),
+        };
+        let divider = self.dividers(whole).into_iter().find(|d| {
+            d.direction == direction && (d.at - at).abs() < 0.001 && {
+                let c = d.container;
+                me.x >= c.x - 0.001 && me.y >= c.y - 0.001 && me.x + me.w <= c.x + c.w + 0.001 && me.y + me.h <= c.y + c.h + 0.001
+            }
+        });
+        divider.is_some_and(|d| self.move_divider(&d, at + sign * delta))
+    }
+
     pub fn leaves(&self) -> Vec<PaneId> {
         match self {
             Layout::Leaf(id) => vec![*id],
             Layout::Split { children, .. } => children.iter().flat_map(|(c, _)| c.leaves()).collect(),
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+/// Ready-made pane arrangements.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Preset {
+    Columns,
+    Rows,
+    /// One large pane with the others stacked beside it.
+    MainLeft,
+    Grid,
 }
 
 /// A draggable border between two children of a split.
@@ -404,5 +505,38 @@ mod tests {
         let dividers = layout.dividers(Rect { x: 0.0, y: 0.0, w: 100.0, h: 50.0 });
         assert_eq!(dividers.len(), 2);
         assert!(dividers.iter().any(|d| d.direction == Direction::Vertical && (d.at - 25.0).abs() < 0.01));
+    }
+
+    #[test]
+    fn neighbours_and_swapping() {
+        let mut l = Layout::preset(Preset::MainLeft, &[1, 2, 3]).unwrap();
+        assert_eq!(l.neighbour(1, Side::Left), None);
+        assert_eq!(l.neighbour(2, Side::Left), Some(1));
+        assert_eq!(l.neighbour(2, Side::Down), Some(3));
+        l.swap(1, 3);
+        assert_eq!(l.leaves(), [3, 2, 1]);
+    }
+
+    #[test]
+    fn presets_fill_the_window() {
+        for preset in [Preset::Columns, Preset::Rows, Preset::MainLeft, Preset::Grid] {
+            for n in 1..=7u64 {
+                let ids: Vec<u64> = (1..=n).collect();
+                let l = Layout::preset(preset, &ids).unwrap();
+                assert_eq!(l.leaves(), ids);
+                let area: f32 = l.rects(Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }).iter().map(|(_, r)| r.w * r.h).sum();
+                assert!((area - 1.0).abs() < 0.01, "{preset:?} with {n}");
+            }
+        }
+        assert_eq!(Layout::preset(Preset::Grid, &[]), None);
+    }
+
+    #[test]
+    fn growing_moves_the_border_on_that_side() {
+        let mut l = Layout::preset(Preset::Columns, &[1, 2]).unwrap();
+        assert!(l.grow(1, Side::Right, 0.1));
+        let r = l.rects(Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 });
+        assert!((r[0].1.w - 0.6).abs() < 0.01);
+        assert!(!l.grow(1, Side::Left, 0.1));
     }
 }

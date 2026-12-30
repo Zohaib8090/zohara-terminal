@@ -3016,6 +3016,7 @@ dependencies = [
 name = "ut-plugin-loader"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "libloading",
  "thiserror 1.0.69",
  "ut-plugin-api",
@@ -3140,12 +3141,19 @@ dependencies = [
  "ratatui",
  "serde_json",
  "ut-grid",
+ "ut-history",
  "ut-input",
+ "ut-links",
  "ut-plugin-api",
  "ut-plugin-loader",
  "ut-plugin-signing",
+ "ut-plugin-workflow",
+ "ut-pty",
  "ut-safety",
+ "ut-search",
+ "ut-secrets",
  "ut-session",
+ "ut-shell",
  "ut-ui",
 ]
 
