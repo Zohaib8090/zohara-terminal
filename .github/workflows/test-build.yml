@@ -2,7 +2,7 @@ name: Test build
 
 # Builds a branch that is still being tested, so it can be downloaded and
 # installed by hand before anything goes to main. Runs on every push to
-# terminal-basics or any test-* branch, and on demand from the Actions
+# terminal-basics, terminal-complete or any test-* branch, and on demand from the Actions
 # tab. It only uploads files to the run: it never publishes to a channel
 # (publish-alpha.yml listens to "Build Arch package" on main only).
 #
@@ -15,6 +15,7 @@ on:
   push:
     branches:
       - terminal-basics
+      - terminal-complete
       - 'test-*'
   workflow_dispatch: {}
 

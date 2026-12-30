@@ -12,6 +12,8 @@
 //! capture, so it can be re-verified the same way at any time:
 //! `xvfb-run -a cargo run -p ut-gui -- --screenshot /tmp/out.png --exit-after-frames 5`.
 
+pub mod frame;
+pub mod look;
 pub mod render;
 pub mod settings;
 

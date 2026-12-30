@@ -35,6 +35,7 @@ use ut_grid::CursorShape;
 use ut_input::{Key as UtKey, Modifiers as UtMods, MouseButton};
 use ut_palette::{Category, Palette, PaletteItem, PaletteState};
 use ut_tui::{App, MouseInput, MouseKind, PromptState};
+use ut_gui::look::c32;
 use ut_gui::settings;
 use ut_ui::{Direction as SplitDirection, Rect as URect};
 
@@ -135,13 +136,14 @@ fn build_palette() -> Palette {
 fn main() -> eframe::Result<()> {
     let args = parse_args();
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([1000.0, 640.0]).with_title("Zohara Terminal"),
+        viewport: egui::ViewportBuilder::default().with_inner_size([1000.0, 640.0]).with_title("Zohara Terminal").with_min_inner_size([480.0, 300.0]).with_decorations(false).with_transparent(true),
         ..Default::default()
     };
     eframe::run_native(
         "Zohara Terminal",
         options,
-        Box::new(move |_cc| {
+        Box::new(move |cc| {
+            ut_gui::look::install_fonts(&cc.egui_ctx, None);
             let app = App::new(100, 30).expect("spawn initial pane");
             for pane in app.tab.panes().iter() {
                 let _ = pane; // sizes set at spawn; per-pane nonblocking set below via tab
@@ -153,6 +155,9 @@ fn main() -> eframe::Result<()> {
 
 struct GuiApp {
     app: App,
+    theme: ut_theme::Theme,
+    button_side: ut_theme::desktop::ButtonSide,
+    styled: bool,
     prefix_pending: bool,
     font_size: f32,
     char_size: Option<egui::Vec2>,
@@ -202,6 +207,9 @@ impl GuiApp {
         }
         GuiApp {
             app,
+            theme: ut_theme::desktop::zohara_theme(),
+            button_side: ut_theme::desktop::button_side(),
+            styled: false,
             prefix_pending: false,
             font_size: 15.0,
             char_size: None,
@@ -725,6 +733,11 @@ fn translate_key(key: EKey) -> Option<UtKey> {
 }
 
 impl eframe::App for GuiApp {
+    /// The window's corners are round, so what's behind them has to show.
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        [0.0; 4]
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // Newly split panes start in blocking mode; a blocking read here
         // would freeze this single-threaded UI loop entirely (this is the
@@ -735,7 +748,13 @@ impl eframe::App for GuiApp {
             let _ = pane.set_nonblocking(true);
         }
         self.app.pump_all();
-        self.handle_input(ctx);
+        if !self.styled {
+            ut_gui::look::apply(ctx, &self.theme, false);
+            self.styled = true;
+        }
+        if !ut_gui::frame::resize_edges(ctx) {
+            self.handle_input(ctx);
+        }
         // Programs' clipboard writes (OSC 52): honoured only if the user
         // turned that on; always drained.
         let writes = self.app.take_clipboard_writes();
@@ -771,13 +790,28 @@ impl eframe::App for GuiApp {
         let confirming = self.app.prompt.is_prompting();
 
         let mut tab_action: Option<TabAction> = None;
-        egui::TopBottomPanel::top("titlebar").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("Zohara Terminal").strong());
-                ui.separator();
+        let window = ctx.screen_rect();
+        let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+        let radius = if maximized { 0.0 } else { ut_gui::frame::RADIUS };
+        let painter = ctx.layer_painter(egui::LayerId::background());
+        painter.rect_filled(window, radius, c32(self.theme.window));
+        let bar_height = ut_gui::frame::TITLE_HEIGHT;
+        egui::TopBottomPanel::top("titlebar").frame(egui::Frame::none()).exact_height(bar_height).show_separator_line(false).show(ctx, |ui| {
+            let bar = ui.max_rect();
+            ut_gui::frame::drag_area(ui, bar);
+            let mut close = false;
+            ut_gui::frame::window_buttons(ui, bar, self.button_side, &self.theme, &mut close);
+            if close {
+                self.app.should_quit = true;
+            }
+            let mut inner = bar.shrink2(egui::vec2(10.0, 0.0));
+            match self.button_side {
+                ut_theme::desktop::ButtonSide::Left => inner.min.x += ut_gui::frame::BUTTONS_WIDTH,
+                ut_theme::desktop::ButtonSide::Right => inner.max.x -= ut_gui::frame::BUTTONS_WIDTH,
+            }
+            ui.allocate_new_ui(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
                 for (i, (title, active)) in self.app.tab_titles().into_iter().enumerate() {
-                    let label = short_title(&title, 24);
-                    let response = ui.selectable_label(active, label).on_hover_text(&title);
+                    let response = ui.selectable_label(active, short_title(&title, 24)).on_hover_text(&title);
                     if response.clicked() {
                         tab_action = Some(TabAction::Select(i));
                     }
@@ -785,7 +819,7 @@ impl eframe::App for GuiApp {
                         tab_action = Some(TabAction::Close(i));
                     }
                 }
-                if ui.small_button("+").on_hover_text("New tab (Ctrl+Shift+T)").clicked() {
+                if ui.button("+").on_hover_text("New tab (Ctrl+Shift+T)").clicked() {
                     tab_action = Some(TabAction::New);
                 }
             });
@@ -807,7 +841,7 @@ impl eframe::App for GuiApp {
             self.draw_confirmation(ctx);
         }
 
-        egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::from_gray(18))).show(ctx, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::none().fill(c32(self.theme.background)).rounding(egui::Rounding { nw: 0.0, ne: 0.0, sw: radius, se: radius })).show(ctx, |ui| {
             self.draw_panes(ui);
         });
 
@@ -841,7 +875,7 @@ impl GuiApp {
             PromptState::Confirming { report_summary, .. } => {
                 let summary = report_summary.clone();
                 egui::TopBottomPanel::bottom("confirm").min_height(80.0).show(ctx, |ui| {
-                    ui.colored_label(Color32::from_rgb(230, 200, 60), "Destructive command — send anyway? (y/n)");
+                    ui.colored_label(c32(self.theme.warning()), "Destructive command — send anyway? (y/n)");
                     for line in &summary {
                         ui.label(line);
                     }
@@ -850,7 +884,7 @@ impl GuiApp {
             PromptState::ConfirmingUnknown => {
                 egui::TopBottomPanel::bottom("confirm").min_height(80.0).show(ctx, |ui| {
                     ui.colored_label(
-                        Color32::from_rgb(230, 200, 60),
+                        c32(self.theme.warning()),
                         "Line edited in the shell (history/completion/search) — contents unknown.",
                     );
                     ui.label("y = send Enter anyway, n = erase the line (Ctrl+U) and start over");
@@ -859,7 +893,7 @@ impl GuiApp {
             PromptState::ConfirmingPaste { report_summary, .. } => {
                 let summary = report_summary.clone();
                 egui::TopBottomPanel::bottom("confirm").min_height(80.0).show(ctx, |ui| {
-                    ui.colored_label(Color32::from_rgb(230, 200, 60), "Paste this into the shell? (y/n)");
+                    ui.colored_label(c32(self.theme.warning()), "Paste this into the shell? (y/n)");
                     for line in &summary {
                         ui.label(line);
                     }
@@ -978,9 +1012,9 @@ impl GuiApp {
                             None => item.label.clone(),
                         };
                         let text = if i == selected {
-                            egui::RichText::new(format!("▶ {label}")).color(Color32::from_rgb(100, 200, 220)).strong()
+                            egui::RichText::new(format!("▶ {label}")).color(c32(self.theme.accent)).strong()
                         } else {
-                            egui::RichText::new(format!("  {label}")).color(Color32::from_gray(200))
+                            egui::RichText::new(format!("  {label}"))
                         };
                         ui.label(text);
                     }
@@ -1029,7 +1063,7 @@ impl GuiApp {
             let mut wanted: Option<(u16, u16)> = None;
 
             let focused = Some(pane_id) == active_id;
-            let stroke_color = if focused { Color32::from_rgb(100, 200, 220) } else { Color32::from_gray(70) };
+            let stroke_color = if focused { c32(self.theme.accent) } else { c32(self.theme.line()) };
 
             ui.scope_builder(egui::UiBuilder::new().max_rect(screen_rect), |ui| {
                 egui::Frame::none()
@@ -1042,13 +1076,13 @@ impl GuiApp {
                             if terminal.view_offset() > 0 {
                                 header.push_str(&format!("   scrolled back {} of {} lines (Shift+PageDown or type to return)", terminal.view_offset(), terminal.scrollback_len()));
                             }
-                            ui.label(egui::RichText::new(header).small().color(Color32::from_gray(150)));
+                            ui.label(egui::RichText::new(header).small().color(c32(self.theme.muted())));
                             let space = ui.available_size();
                             wanted = Some((
                                 (space.x / char_size.x).floor().max(10.0) as u16,
                                 (space.y / char_size.y).floor().max(3.0) as u16,
                             ));
-                            let job = crate::render::terminal_to_layout_job(terminal, font_size);
+                            let job = crate::render::terminal_to_layout_job(terminal, font_size, &self.theme);
                             // Never let egui wrap a row: wrapping is the
                             // terminal's job, and a wrapped row would push
                             // every row below it down.
@@ -1076,7 +1110,7 @@ impl GuiApp {
                                 let origin = text_response.rect.min;
                                 let pos = egui::pos2(origin.x + cursor_col as f32 * cell.x, origin.y + cursor_row as f32 * cell.y);
                                 let color =
-                                    if focused { Color32::from_gray(230) } else { Color32::from_gray(110) };
+                                    if focused { c32(self.theme.cursor) } else { c32(self.theme.muted()) };
                                 let painter = ui.painter();
                                 match terminal.cursor_shape {
                                     CursorShape::Block => {

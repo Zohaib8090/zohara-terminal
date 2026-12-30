@@ -1,0 +1,9 @@
+[package]
+name = "ut-theme"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Colour themes, Zohara's own accent and window-button settings, theme import and export"
+
+[dependencies]

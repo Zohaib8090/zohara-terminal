@@ -1,16 +1,27 @@
 name: Test
 
-# Runs the workspace's own test suite and lint — the package.yml workflow
-# only smoke-tests the installed binaries, so without this the "319+ tests
-# pass" claim was enforced by nobody: no commit was ever gated on
-# `cargo test`/`clippy`. Runs on the same pushes/PRs as the package build.
+# Runs the workspace's own tests and lint, then opens the desktop window on
+# a virtual screen and takes pictures of it. package.yml only checks that
+# the installed programs start; this is what holds a commit to the tests.
+# The pictures are kept with the run, and also printed into its log.
 on:
   push:
     branches:
-      - claude/upbeat-sagan-bfhhua
       - main
+      - terminal-complete
+      - 'test-*'
   pull_request: {}
   workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
 
 jobs:
   test:
@@ -18,13 +29,47 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install the C toolchain deps the ssh2 binding needs
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libssl-dev
+      # libssl: the ssh2 binding. zsh and fish: the shell setup and script
+      # export are tested in the real shells. The rest: the window.
+      - name: Install what the tests and the window need
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libssl-dev zsh fish \
+            xvfb libxkbcommon-x11-0 libgl1-mesa-dri libegl1 libgl1 \
+            fontconfig fonts-noto-core fonts-noto-mono fonts-dejavu-core fonts-dejavu-extra openssh-server
 
-      # Toolchain version comes from rust-toolchain.toml if one exists;
-      # today the workspace tracks stable, so the runner's stable is used.
-      - name: Run the full test suite (hermetic/offline by default)
-        run: cargo test --workspace
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: test-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            test-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-
+            test-${{ runner.os }}-
 
-      - name: Lint (deny warnings — the workspace is clippy-clean)
-        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Build
+        run: cargo build --workspace --all-targets --keep-going
+
+      - name: Cargo.lock matches
+        run: git diff --exit-code Cargo.lock
+
+      - name: Run the tests
+        run: cargo test --workspace --no-fail-fast
+
+      - name: Lint (warnings are errors)
+        if: success() || failure()
+        run: cargo clippy --workspace --all-targets --keep-going -- -D warnings
+
+      - name: Take pictures of the window
+        if: success() || failure()
+        run: scripts/screenshots.sh target/debug/ut-gui shots
+
+      - uses: actions/upload-artifact@v4
+        if: success() || failure()
+        with:
+          name: window-pictures-${{ github.sha }}
+          path: shots
+          if-no-files-found: ignore
+          retention-days: 14

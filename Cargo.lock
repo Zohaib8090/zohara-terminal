@@ -2962,6 +2962,7 @@ dependencies = [
  "ut-palette",
  "ut-profile",
  "ut-safety",
+ "ut-theme",
  "ut-tui",
  "ut-ui",
 ]
@@ -3104,6 +3105,10 @@ dependencies = [
  "ut-pty",
  "ut-safety",
 ]
+
+[[package]]
+name = "ut-theme"
+version = "0.1.0"
 
 [[package]]
 name = "ut-tui"
