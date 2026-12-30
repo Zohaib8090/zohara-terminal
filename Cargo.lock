@@ -2915,6 +2915,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "ut-bidi"
+version = "0.1.0"
+
+[[package]]
 name = "ut-cli"
 version = "0.1.0"
 dependencies = [
@@ -2973,6 +2977,10 @@ version = "0.1.0"
 
 [[package]]
 name = "ut-input"
+version = "0.1.0"
+
+[[package]]
+name = "ut-links"
 version = "0.1.0"
 
 [[package]]
@@ -3097,6 +3105,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "ut-secrets"
+version = "0.1.0"
+
+[[package]]
 name = "ut-session"
 version = "0.1.0"
 dependencies = [
@@ -3105,6 +3117,10 @@ dependencies = [
  "ut-pty",
  "ut-safety",
 ]
+
+[[package]]
+name = "ut-shell"
+version = "0.1.0"
 
 [[package]]
 name = "ut-theme"

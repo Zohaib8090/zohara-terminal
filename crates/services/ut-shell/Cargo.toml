@@ -1,0 +1,9 @@
+[package]
+name = "ut-shell"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Shell snippets that report prompts, commands and directories to the terminal"
+
+[dependencies]

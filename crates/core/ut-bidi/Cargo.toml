@@ -1,0 +1,9 @@
+[package]
+name = "ut-bidi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Right-to-left order and Arabic and Urdu letter joining for a character grid"
+
+[dependencies]

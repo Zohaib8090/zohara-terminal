@@ -199,9 +199,9 @@ impl Theme {
         theme.selection = colour("selection")?.unwrap_or(background.mix(theme.accent, 0.42));
         theme.window = colour("window")?.unwrap_or(background.mix(foreground, 0.04));
         theme.window_text = colour("window_text")?.unwrap_or(foreground);
-        for i in 0..16 {
+        for (i, slot) in theme.ansi.iter_mut().enumerate() {
             if let Some(v) = colour(&format!("color{i}"))? {
-                theme.ansi[i] = v;
+                *slot = v;
             }
         }
         Ok(theme)

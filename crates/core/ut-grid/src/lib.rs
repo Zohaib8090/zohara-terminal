@@ -11,8 +11,10 @@
 //! e.g. a recorded session, or a fuzzer).
 
 pub mod base64;
+pub mod blocks;
 mod grid;
 mod terminal;
 
-pub use grid::{Cell, Color, Grid, Style};
+pub use blocks::{Block, Blocks, ShellState};
+pub use grid::{Cell, Color, Grid, RowInfo, Style};
 pub use terminal::{CursorShape, MouseMode, Selection, SelectionKind, Terminal};

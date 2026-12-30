@@ -4,8 +4,8 @@
 # Each picture is also printed as base64 between BEGIN and END lines, so it
 # can be read back out of a CI log.
 set -u
-gui=$1
-out=$2
+gui=$(realpath "$1")
+mkdir -p "$2"; out=$(realpath "$2")
 mkdir -p "$out"
 export LIBGL_ALWAYS_SOFTWARE=1 SHELL=/bin/bash
 home=$(mktemp -d)

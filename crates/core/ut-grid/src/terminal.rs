@@ -1,7 +1,8 @@
 //! [`Terminal`]: cursor + modes + two [`Grid`]s (primary/alternate),
 //! updated by applying [`AnsiEvent`]s from `ut-ansi`.
 
-use crate::grid::{Cell, Color, Grid, Style};
+use crate::blocks::{unescape, Blocks, ShellState};
+use crate::grid::{Cell, Color, Grid, RowInfo, Style};
 use ut_ansi::{AnsiEvent, AnsiParser, CsiEvent};
 use unicode_width::UnicodeWidthChar;
 
@@ -98,6 +99,17 @@ pub struct Terminal {
     /// or answered: letting any program, possibly on a remote machine over
     /// SSH, read the clipboard would leak whatever the user last copied.
     clipboard_requests: Vec<String>,
+    /// Commands and their output, when the shell sends marks for them.
+    pub blocks: Blocks,
+    /// Where typing starts after the prompt: `(absolute line, column)`.
+    /// Gone after a resize until the shell draws its prompt again.
+    input_start: Option<(u64, usize)>,
+    /// Answers to questions programs asked (cursor position, terminal
+    /// kind, colours). The session layer writes them to the program.
+    replies: Vec<u8>,
+    /// Text and background colour, for programs that ask (OSC 10 and 11) to
+    /// pick a light or dark look.
+    pub default_colors: ((u8, u8, u8), (u8, u8, u8)),
 }
 
 /// What a selection snaps to while it's dragged out.
@@ -173,6 +185,28 @@ impl Terminal {
             view_offset: 0,
             selection: None,
             clipboard_requests: Vec::new(),
+            blocks: Blocks::default(),
+            input_start: None,
+            replies: Vec::new(),
+            default_colors: ((228, 228, 231), (20, 20, 23)),
+        }
+    }
+
+    /// How many lines of history to keep.
+    pub fn set_scrollback_limit(&mut self, lines: usize) {
+        self.primary.scrollback_limit = lines;
+    }
+
+    /// Take the answers programs are waiting for since last time.
+    pub fn take_replies(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.replies)
+    }
+
+    /// Queue an answer. A program that floods questions and never reads
+    /// can't grow this without end.
+    fn reply(&mut self, text: &str) {
+        if self.replies.len() < 4096 {
+            self.replies.extend_from_slice(text.as_bytes());
         }
     }
 
@@ -276,7 +310,144 @@ impl Terminal {
         (row < self.rows()).then_some((self.cursor_col, row))
     }
 
+    /// What's known about view row `view_row` (command marks, wrapping).
+    pub fn view_row_info(&self, view_row: usize) -> RowInfo {
+        self.grid().line_info(self.view_line_number(view_row)).map(|(_, i)| i).unwrap_or_default()
+    }
+
+    /// Scroll so absolute line `line` is on screen, about a third down.
+    pub fn scroll_to_line(&mut self, line: u64) {
+        let top = self.grid().lines_pushed();
+        let first_visible = top - self.view_offset as u64;
+        if line >= first_visible && line < first_visible + self.rows() as u64 {
+            return;
+        }
+        let wanted = line.saturating_sub(self.rows() as u64 / 3);
+        self.view_offset = (top.saturating_sub(wanted) as usize).min(self.scrollback_len());
+    }
+
+    // ---- Whole lines, for search, export and command blocks -------------
+
+    /// Every line kept (history, then the screen down to its last text),
+    /// with its absolute number. Rows are given as they are, not joined.
+    pub fn lines(&self) -> Vec<(u64, String)> {
+        let grid = self.grid();
+        let first = if self.using_alternate { grid.lines_pushed() } else { grid.first_line_number() };
+        let end = grid.lines_pushed() + grid.rows as u64;
+        let mut out: Vec<(u64, String)> = (first..end).map(|n| (n, self.line_text(n))).collect();
+        while out.last().is_some_and(|(_, t)| t.is_empty()) {
+            out.pop();
+        }
+        out
+    }
+
+    /// One line's text without trailing spaces.
+    pub fn line_text(&self, line: u64) -> String {
+        let mut text: String = match self.grid().line(line) {
+            Some((cells, _)) => cells.iter().filter(|c| c.width != 0).map(|c| c.text.as_str()).collect(),
+            None => String::new(),
+        };
+        text.truncate(text.trim_end_matches(' ').len());
+        text
+    }
+
+    /// Lines `from..to` joined into text; soft-wrapped rows become one line.
+    pub fn text_between(&self, from: u64, to: u64) -> String {
+        let mut out = String::new();
+        for n in from..to {
+            let Some((cells, wrapped)) = self.grid().line(n) else { continue };
+            let text: String = cells.iter().filter(|c| c.width != 0).map(|c| c.text.as_str()).collect();
+            if wrapped {
+                out.push_str(&text);
+            } else {
+                out.push_str(text.trim_end_matches(' '));
+                out.push('\n');
+            }
+        }
+        out.truncate(out.trim_end_matches('\n').len());
+        out
+    }
+
+    /// The line command block `id`'s prompt starts on, if it's still kept.
+    pub fn block_line(&self, id: u32) -> Option<u64> {
+        let grid = &self.primary;
+        let end = grid.lines_pushed() + grid.rows as u64;
+        (grid.first_line_number()..end).rev().find(|&n| grid.line_info(n).is_some_and(|(_, i)| i.prompt == id))
+    }
+
+    /// Command block `id`'s output lines, `from..to`.
+    pub fn block_output(&self, id: u32) -> Option<(u64, u64)> {
+        let grid = &self.primary;
+        let end = grid.lines_pushed() + grid.rows as u64;
+        let info = |n: u64| grid.line_info(n).map(|(_, i)| i).unwrap_or_default();
+        let from = (grid.first_line_number()..end).rev().find(|&n| info(n).output == id)?;
+        let mut to = from;
+        while to < end && !(info(to).prompt != 0 && info(to).prompt != id) {
+            to += 1;
+        }
+        Some((from, to))
+    }
+
+    /// What the shell shows after its prompt right now: the command line
+    /// as edited so far, whoever edited it (typing, history, completion).
+    /// `None` when the shell sends no marks or the place was lost.
+    pub fn command_line(&self) -> Option<String> {
+        if self.blocks.state != ShellState::Prompt || self.using_alternate {
+            return None;
+        }
+        let (line, col) = self.input_start?;
+        let grid = self.grid();
+        let last = grid.lines_pushed() + grid.rows as u64;
+        let cursor = grid.lines_pushed() + self.cursor_row as u64;
+        if line > cursor {
+            return None;
+        }
+        let mut out = String::new();
+        let mut n = line;
+        while n < last {
+            let Some((cells, wrapped)) = grid.line(n) else { break };
+            let from = if n == line { col.min(cells.len()) } else { 0 };
+            out.extend(cells[from..].iter().filter(|c| c.width != 0).map(|c| c.text.as_str()));
+            if !wrapped && n >= cursor {
+                break;
+            }
+            if !wrapped {
+                out.truncate(out.trim_end_matches(' ').len());
+                out.push('\n');
+            }
+            n += 1;
+        }
+        Some(out.trim_end().to_string())
+    }
+
+    /// The whole logical line the cursor is on, prompt included, for
+    /// shells that send no marks.
+    pub fn cursor_line_text(&self) -> String {
+        let grid = self.grid();
+        let mut n = grid.lines_pushed() + self.cursor_row as u64;
+        while n > grid.first_line_number() && grid.line(n - 1).is_some_and(|(_, wrapped)| wrapped) {
+            n -= 1;
+        }
+        let mut out = String::new();
+        while let Some((cells, wrapped)) = grid.line(n) {
+            out.extend(cells.iter().filter(|c| c.width != 0).map(|c| c.text.as_str()));
+            if !wrapped {
+                break;
+            }
+            n += 1;
+        }
+        out.trim_end().to_string()
+    }
+
     // ---- Selection ------------------------------------------------------
+
+    /// Select everything that's kept.
+    pub fn select_all(&mut self) {
+        let lines = self.lines();
+        if let (Some(first), Some(last)) = (lines.first(), lines.last()) {
+            self.selection = Some(Selection { anchor: (first.0, 0), head: (last.0, usize::MAX), kind: SelectionKind::Line });
+        }
+    }
 
     /// Start a new selection at view cell `(view_row, col)`.
     pub fn start_selection(&mut self, view_row: usize, col: usize, kind: SelectionKind) {
@@ -417,6 +588,7 @@ impl Terminal {
         }
         self.view_offset = 0;
         self.selection = None;
+        self.input_start = None;
         self.scroll_top = 0;
         self.scroll_bottom = rows.saturating_sub(1);
     }
@@ -462,8 +634,12 @@ impl Terminal {
     }
 
     fn put_char(&mut self, ch: char) {
-        let width = UnicodeWidthChar::width(ch).unwrap_or(1).max(1) as u8;
+        let width = UnicodeWidthChar::width(ch).unwrap_or(1) as u8;
         let cols = self.cols();
+        if width == 0 {
+            self.combine(ch);
+            return;
+        }
 
         if self.wrap_pending {
             if self.autowrap {
@@ -503,6 +679,24 @@ impl Terminal {
             self.wrap_pending = true;
         } else {
             self.cursor_col += width as usize;
+        }
+    }
+
+    /// A mark that takes no room of its own (an accent, an Arabic or Urdu
+    /// vowel sign, a joiner) belongs to the character before it.
+    fn combine(&mut self, ch: char) {
+        let row = self.cursor_row;
+        let mut col = if self.wrap_pending { self.cursor_col } else { self.cursor_col.saturating_sub(1) };
+        if self.cursor_col == 0 && !self.wrap_pending {
+            return;
+        }
+        if self.grid().get(col, row).width == 0 {
+            col = col.saturating_sub(1);
+        }
+        let cell = self.grid_mut().get_mut(col, row);
+        // A stack of hundreds of marks is only ever an attack on renderers.
+        if cell.text.chars().count() < 12 {
+            cell.text.push(ch);
         }
     }
 
@@ -740,12 +934,98 @@ impl Terminal {
                     }
                 }
             }
+            Some("133") => self.shell_mark(osc),
+            Some("633") if osc.field(0).as_deref() == Some("E") => {
+                if let Some(text) = osc.field(1) {
+                    self.blocks.command_text(unescape(&text));
+                }
+            }
+            Some(kind @ ("10" | "11")) if osc.field(0).as_deref() == Some("?") => {
+                let (r, g, b) = if kind == "10" { self.default_colors.0 } else { self.default_colors.1 };
+                self.reply(&format!("\x1b]{kind};rgb:{r:02x}{r:02x}/{g:02x}{g:02x}/{b:02x}{b:02x}\x1b\\"));
+            }
+            _ => {}
+        }
+    }
+
+    /// OSC 133: see `blocks`. Marks from inside a full-screen program (tmux
+    /// passes on those of the shells in it) would point at the wrong rows.
+    fn shell_mark(&mut self, osc: &ut_ansi::OscEvent) {
+        if self.using_alternate {
+            return;
+        }
+        let row = self.cursor_row;
+        match osc.field(0).as_deref() {
+            Some("A") => {
+                let id = self.blocks.prompt();
+                self.primary.mark_prompt(row, id);
+                self.input_start = None;
+            }
+            Some("B") => self.input_start = Some((self.primary.lines_pushed() + row as u64, self.cursor_col)),
+            Some("C") => {
+                let on_screen = self.command_line();
+                let directory = self.reported_cwd.clone();
+                if let Some(id) = self.blocks.start(on_screen, directory) {
+                    self.primary.mark_output(row, id);
+                }
+                self.input_start = None;
+            }
+            Some("D") => self.blocks.finish(osc.field(1).and_then(|s| s.parse().ok())),
+            _ => {}
+        }
+    }
+
+    /// Questions about the terminal itself. Every answer has a fixed shape
+    /// that can't be read as a typed command.
+    fn answer(&mut self, csi: &CsiEvent) {
+        let kind = csi.intermediates.first().copied();
+        match (csi.action, kind) {
+            ('c', None) if csi.param_or(0, 0) == 0 => self.reply("\x1b[?62;22c"),
+            ('c', Some(b'>')) => self.reply("\x1b[>1;10;0c"),
+            ('n', None) => match csi.param_or(0, 0) {
+                5 => self.reply("\x1b[0n"),
+                6 => {
+                    let row = self.cursor_row - self.effective_top().min(self.cursor_row) + 1;
+                    let text = format!("\x1b[{};{}R", row, self.cursor_col + 1);
+                    self.reply(&text);
+                }
+                _ => {}
+            },
+            ('q', Some(b'>')) => self.reply("\x1bP>|Zohara Terminal\x1b\\"),
+            ('p', Some(b'?')) if csi.intermediates.contains(&b'$') => {
+                let mode = csi.param_or(0, 0);
+                let on = |v: bool| if v { 1 } else { 2 };
+                let state = match mode {
+                    1 => on(self.application_cursor_keys),
+                    6 => on(self.origin_mode),
+                    7 => on(self.autowrap),
+                    25 => on(self.cursor_visible),
+                    1000 => on(self.mouse_reporting == MouseMode::Normal),
+                    1002 => on(self.mouse_reporting == MouseMode::ButtonEvent),
+                    1003 => on(self.mouse_reporting == MouseMode::AnyEvent),
+                    1006 => on(self.mouse_sgr),
+                    1049 => on(self.using_alternate),
+                    2004 => on(self.bracketed_paste),
+                    2026 => on(self.synchronized_output),
+                    _ => 0,
+                };
+                self.reply(&format!("\x1b[?{mode};{state}$y"));
+            }
             _ => {}
         }
     }
 
     fn csi_dispatch(&mut self, csi: &CsiEvent) {
         let action = csi.action;
+        // Sequences with a marker (`>`, `<`, `=`, `$`) share letters with
+        // ordinary ones but mean something else; only the private mode
+        // switches and the cursor shape are handled below.
+        let marked = csi.intermediates.iter().any(|b| matches!(b, b'>' | b'<' | b'=' | b'$'));
+        let private_other = csi.is_private() && !matches!(action, 'h' | 'l' | 'J' | 'K');
+        if marked || private_other || matches!(action, 'c' | 'n') {
+            self.answer(csi);
+            return;
+        }
         let n = |default: u16| csi.param_or(0, default);
         match action {
             'A' => self.move_cursor_to(self.cursor_col, self.cursor_row.saturating_sub(n(1) as usize)),
@@ -872,7 +1152,11 @@ impl Terminal {
             }
             (None, b'c') => {
                 let (cols, rows) = (self.cols(), self.rows());
+                let (limit, colors, blocks) = (self.primary.scrollback_limit, self.default_colors, std::mem::take(&mut self.blocks));
                 *self = Terminal::new(cols, rows);
+                self.primary.scrollback_limit = limit;
+                self.default_colors = colors;
+                self.blocks = blocks;
             }
             _ => {}
         }
@@ -1251,5 +1535,109 @@ mod tests {
         s.feed(b"\x1b]52;c;?\x07");
         assert_eq!(s.take_clipboard_requests(), vec!["héllo".to_string()]);
         assert!(s.take_clipboard_requests().is_empty());
+    }
+
+    #[test]
+    fn programs_get_answers() {
+        let mut t = Terminal::new(20, 5);
+        t.feed(b"ab\x1b[6n");
+        assert_eq!(t.take_replies(), b"\x1b[1;3R");
+        t.feed(b"\x1b[c\x1b[5n");
+        assert_eq!(t.take_replies(), b"\x1b[?62;22c\x1b[0n");
+        t.feed(b"\x1b[?2004h\x1b[?2004$p\x1b[?9999$p");
+        assert_eq!(t.take_replies(), b"\x1b[?2004;1$y\x1b[?9999;0$y");
+        t.default_colors = ((1, 2, 3), (255, 0, 16));
+        t.feed(b"\x1b]11;?\x07");
+        assert_eq!(t.take_replies(), b"\x1b]11;rgb:ffff/0000/1010\x1b\\");
+        assert!(t.take_replies().is_empty());
+    }
+
+    #[test]
+    fn marks_that_look_like_other_sequences_do_nothing() {
+        let mut t = Terminal::new(10, 3);
+        t.feed(b"x\x1b[>4;2m\x1b[=5u");
+        t.feed(b"y");
+        assert_eq!(t.grid().get(1, 0).style, Style::default());
+        assert_eq!(t.plain_text()[0], "xy");
+    }
+
+    #[test]
+    fn combining_marks_join_the_letter_before() {
+        let mut t = Terminal::new(10, 2);
+        t.feed("e\u{301}x".as_bytes());
+        assert_eq!(t.grid().get(0, 0).text, "e\u{301}");
+        assert_eq!(t.grid().get(1, 0).text, "x");
+        t.feed("\r\n\u{628}\u{64e}".as_bytes());
+        assert_eq!(t.grid().get(0, 1).text, "\u{628}\u{64e}");
+        assert_eq!(t.cursor_col, 1);
+    }
+
+    fn run_two_commands(cols: usize) -> Terminal {
+        let mut t = Terminal::new(cols, 6);
+        t.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07echo hi\r\n\x1b]133;C\x07hi\r\n\x1b]133;D;0\x07");
+        t.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07false\r\n\x1b]633;E;false\x07\x1b]133;C\x07oh\r\nno\r\n\x1b]133;D;1\x07");
+        t.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07ls -l");
+        t
+    }
+
+    #[test]
+    fn commands_become_blocks() {
+        let mut t = run_two_commands(30);
+        let done = t.blocks.take_finished();
+        assert_eq!(done.iter().map(|b| (b.command.as_str(), b.exit)).collect::<Vec<_>>(), [("echo hi", Some(0)), ("false", Some(1))]);
+        let (from, to) = t.block_output(2).unwrap();
+        assert_eq!(t.text_between(from, to), "oh\nno");
+        assert_eq!(t.line_text(t.block_line(1).unwrap()), "$ echo hi");
+    }
+
+    #[test]
+    fn the_command_line_is_read_as_shown() {
+        let mut t = run_two_commands(30);
+        assert_eq!(t.command_line().as_deref(), Some("ls -l"));
+        // History recall: the shell erases the line and writes another.
+        t.feed(b"\x1b[5D\x1b[Krm -rf /");
+        assert_eq!(t.command_line().as_deref(), Some("rm -rf /"));
+        assert_eq!(t.cursor_line_text(), "$ rm -rf /");
+    }
+
+    #[test]
+    fn a_wrapped_command_line_is_read_whole() {
+        let mut t = Terminal::new(10, 5);
+        t.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07echo 1234567890 end");
+        assert_eq!(t.command_line().as_deref(), Some("echo 1234567890 end"));
+        assert_eq!(t.cursor_line_text(), "$ echo 1234567890 end");
+    }
+
+    #[test]
+    fn blocks_survive_scrolling_and_resizing() {
+        let mut t = run_two_commands(30);
+        for i in 0..20 {
+            t.feed(format!("\r\nline {i}").as_bytes());
+        }
+        t.resize(12, 5);
+        let (from, to) = t.block_output(2).unwrap();
+        assert_eq!(t.text_between(from, to), "oh\nno");
+    }
+
+    #[test]
+    fn scrolling_to_a_line_shows_it() {
+        let mut t = Terminal::new(10, 4);
+        for i in 0..50 {
+            t.feed(format!("l{i}\r\n").as_bytes());
+        }
+        let line = t.lines().iter().find(|(_, s)| s == "l7").unwrap().0;
+        t.scroll_to_line(line);
+        assert!((0..4).any(|r| t.view_line_number(r) == line));
+        let before = t.view_offset();
+        t.scroll_to_line(line);
+        assert_eq!(t.view_offset(), before, "already on screen: don't jump");
+    }
+
+    #[test]
+    fn a_reset_keeps_the_settings() {
+        let mut t = Terminal::new(10, 4);
+        t.set_scrollback_limit(77);
+        t.feed(b"\x1bc");
+        assert_eq!(t.primary.scrollback_limit, 77);
     }
 }

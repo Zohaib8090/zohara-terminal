@@ -1,0 +1,9 @@
+[package]
+name = "ut-links"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Finds links, paths and compiler positions in terminal output"
+
+[dependencies]
