@@ -300,3 +300,7 @@ llama.cpp/remote-provider AI backend (Ollama is implemented; the
 list — all described in [`docs/SPEC.md`](docs/SPEC.md). The crate layout
 above is built so each of those is an addition to one crate, not a
 restructuring.
+
+## License
+
+Copyright (c) 2026 Zohaib Baig. Released under the [MIT License](LICENSE).
