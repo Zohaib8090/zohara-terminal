@@ -5,6 +5,7 @@
 //! in tests, with no real terminal involved.
 
 use crate::render::{pane_border_style, terminal_to_text};
+use crate::panel::Panel;
 use crate::{App, PromptState};
 use ratatui::layout::Rect as RRect;
 use ratatui::style::{Color, Modifier, Style};
@@ -52,7 +53,8 @@ pub fn fit_panes(app: &mut App, area: RRect) {
     }
 }
 
-pub fn draw(frame: &mut Frame, app: &App) {
+/// `notice` is something to tell the user, in the bottom line.
+pub fn draw(frame: &mut Frame, app: &App, notice: Option<&str>) {
     let area = frame.area();
     let active_id = app.tab.active_pane().map(|p| p.id);
     let prompting = app.prompt.is_prompting();
@@ -76,7 +78,10 @@ pub fn draw(frame: &mut Frame, app: &App) {
         }
     }
 
-    draw_status_line(frame, app, area);
+    draw_status_line(frame, app, area, notice);
+    if let Some(panel) = &app.panel {
+        draw_panel(frame, app, panel, panes_area(area));
+    }
 
     // Confirmation prompts are drawn *over* the bottom of the panes rather
     // than taking space from them, so asking a question never resizes (and
@@ -122,8 +127,58 @@ fn pane_title(app: &App, pane_id: u64) -> String {
     }
 }
 
+fn draw_panel(frame: &mut Frame, app: &App, panel: &Panel, area: RRect) {
+    let chosen = Style::default().fg(Color::Black).bg(Color::Cyan);
+    let quiet = Style::default().fg(Color::Gray);
+    let (title, mut lines, at, keys) = match panel {
+        Panel::Settings { at, profile, typing, problem } => {
+            let mut lines: Vec<Line> = Vec::new();
+            for (i, (name, value)) in Panel::lines(profile).into_iter().enumerate() {
+                let value = match typing {
+                    Some(text) if i == *at => format!("{text}_"),
+                    _ => value,
+                };
+                lines.push(Line::styled(format!(" {name:<42} {value} "), if i == *at { chosen } else { Style::default() }));
+            }
+            lines.extend(problem.iter().map(|p| Line::styled(format!(" {p}"), warn_style())));
+            (" Settings ", lines, *at, "Up and down choose, Enter or left and right change, Esc closes")
+        }
+        Panel::History { at, query } => {
+            let found = crate::panel::found(app, query);
+            let mut lines = vec![Line::styled(format!(" Search: {query}_"), warn_style())];
+            if app.history.is_none() {
+                lines.push(Line::raw(" The history is turned off, so nothing you run is kept."));
+            } else if found.is_empty() {
+                lines.push(Line::raw(" Nothing found."));
+            }
+            for (i, (command, saved)) in found.iter().enumerate() {
+                let command = command.replace(|c: char| c.is_control(), " ");
+                lines.push(Line::styled(format!(" {} {command} ", if *saved { "*" } else { " " }), if i == *at { chosen } else { Style::default() }));
+            }
+            (" Commands you ran ", lines, at + 1, "Enter puts it on the line, Tab saves it, Delete forgets it, Esc closes")
+        }
+        Panel::Unlock { password, problem } => {
+            let mut lines = vec![Line::raw(" Type the history's password and press Enter."), Line::raw(format!(" {}_", "•".repeat(password.chars().count())))];
+            lines.extend(problem.iter().map(|p| Line::styled(format!(" {p}"), warn_style())));
+            (" Your history is locked ", lines, 0, "Esc closes")
+        }
+    };
+    let height = (lines.len() as u16 + 3).clamp(6, area.height.max(6)).min(area.height);
+    let rect = RRect { x: area.x, y: area.bottom() - height, width: area.width, height };
+    // Keep the chosen line in sight, and the keys always.
+    let room = height.saturating_sub(3) as usize;
+    let first = (at + 1).saturating_sub(room);
+    lines = lines.into_iter().skip(first).take(room).collect();
+    while lines.len() < room {
+        lines.push(Line::raw(""));
+    }
+    lines.push(Line::styled(format!(" {keys}"), quiet));
+    frame.render_widget(Clear, rect);
+    frame.render_widget(Paragraph::new(lines).block(Block::default().borders(Borders::ALL).title(title)), rect);
+}
+
 /// The bottom line: every tab (the active one highlighted), then a hint.
-fn draw_status_line(frame: &mut Frame, app: &App, area: RRect) {
+fn draw_status_line(frame: &mut Frame, app: &App, area: RRect, notice: Option<&str>) {
     if area.height == 0 {
         return;
     }
@@ -149,6 +204,11 @@ fn draw_status_line(frame: &mut Frame, app: &App, area: RRect) {
         frame.render_widget(Paragraph::new(Line::from(spans)), RRect { x: area.x, y: area.bottom() - 1, width: area.width, height: 1 });
         return;
     }
+    if let Some(text) = notice {
+        spans.push(hint(format!(" {text}")));
+        frame.render_widget(Paragraph::new(Line::from(spans)), RRect { x: area.x, y: area.bottom() - 1, width: area.width, height: 1 });
+        return;
+    }
     if let Some(id) = app.active_pane_id() {
         if let Some(e) = app.ended(id) {
             spans.push(hint(format!(" Ended with code {}. Enter starts it again, Esc closes it. ", e.code.map_or("?".into(), |c| c.to_string()))));
@@ -160,7 +220,7 @@ fn draw_status_line(frame: &mut Frame, app: &App, area: RRect) {
             spans.push(hint(" typing goes to every pane ".into()));
         }
     }
-    spans.push(Span::styled(" Ctrl+B: c new tab · n/p switch · \" split · - split · / search · x close", Style::default().fg(Color::DarkGray)));
+    spans.push(Span::styled(" Ctrl+B: c new tab · n/p switch · \" split · - split · / search · h history · , settings · x close", Style::default().fg(Color::DarkGray)));
     let line_area = RRect { x: area.x, y: area.bottom() - 1, width: area.width, height: 1 };
     frame.render_widget(Paragraph::new(Line::from(spans)), line_area);
 }
@@ -196,7 +256,7 @@ mod tests {
         let app = App::new(40, 10).unwrap();
         let backend = TestBackend::new(40, 10);
         let mut terminal = Terminal::new(backend).unwrap();
-        terminal.draw(|f| draw(f, &app)).unwrap();
+        terminal.draw(|f| draw(f, &app, None)).unwrap();
         let buffer = terminal.backend().buffer().clone();
         // The border title should appear somewhere in the rendered buffer.
         let content: String = buffer.content.iter().map(|c| c.symbol()).collect();
@@ -209,7 +269,7 @@ mod tests {
         app.split_active(ut_ui::Direction::Horizontal, 30, 10).unwrap();
         let backend = TestBackend::new(60, 10);
         let mut terminal = Terminal::new(backend).unwrap();
-        terminal.draw(|f| draw(f, &app)).unwrap();
+        terminal.draw(|f| draw(f, &app, None)).unwrap();
         // Two panes exist in the layout; just confirm no panic and both leaves render.
         assert_eq!(app.layout.layout.leaves().len(), 2);
     }
@@ -225,7 +285,7 @@ mod tests {
 
         let backend = TestBackend::new(40, 10);
         let mut terminal = Terminal::new(backend).unwrap();
-        terminal.draw(|f| draw(f, &app)).unwrap();
+        terminal.draw(|f| draw(f, &app, None)).unwrap();
         let buffer = terminal.backend().buffer().clone();
         let content: String = buffer.content.iter().map(|c| c.symbol()).collect();
         assert!(content.contains("confirm"));
@@ -251,7 +311,7 @@ mod tests {
         app.new_tab(40, 10).unwrap();
         let backend = TestBackend::new(60, 10);
         let mut terminal = Terminal::new(backend).unwrap();
-        terminal.draw(|f| draw(f, &app)).unwrap();
+        terminal.draw(|f| draw(f, &app, None)).unwrap();
         let buffer = terminal.backend().buffer().clone();
         let last_row: String = (0..60).map(|x| buffer[(x, 9)].symbol().to_string()).collect();
         assert!(last_row.contains(" 1:") && last_row.contains(" 2:"), "{last_row}");

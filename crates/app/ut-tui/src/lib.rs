@@ -46,6 +46,7 @@
 
 pub mod find;
 pub mod gate;
+pub mod panel;
 pub mod process;
 mod render;
 pub mod runner;
@@ -288,6 +289,8 @@ pub struct App {
     waiting_enter: Option<WaitingEnter>,
     /// The command history, once the front end has opened it.
     pub history: Option<Store>,
+    /// The text version's settings or history, over the panes.
+    pub panel: Option<panel::Panel>,
     /// Keep nothing from now on (new panes are private too).
     pub private: bool,
     /// Typing goes to every pane of the tab.
@@ -345,6 +348,7 @@ impl App {
             events: Vec::new(),
             waiting_enter: None,
             history: None,
+            panel: None,
             private: false,
             broadcast: false,
             find: None,
@@ -375,6 +379,23 @@ impl App {
     /// `ut-plugin-signing::Keyring::trust`.
     pub fn trust_plugin_publisher(&mut self, public_key_hex: &str, label: &str) {
         let _ = self.plugin_keyring.trust(public_key_hex, label);
+    }
+
+    /// Start the plugins in the settings folder, from the publishers listed
+    /// there: one per line, the key and then a name.
+    pub fn load_users_plugins(&mut self) -> usize {
+        let folder = ut_profile::config_dir();
+        let keys = std::fs::read_to_string(folder.join("trusted-publishers")).unwrap_or_default();
+        for line in keys.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+            let (key, name) = line.split_once(char::is_whitespace).unwrap_or((line, "trusted"));
+            self.trust_plugin_publisher(key, name.trim());
+        }
+        let folder = folder.join("plugins");
+        if folder.is_dir() {
+            self.load_plugins_from_dir(&folder)
+        } else {
+            0
+        }
     }
 
     /// Scan `dir` for `<name>.so` files with a sibling `<name>.manifest.json`
@@ -500,8 +521,19 @@ impl App {
         }
         for plugin in &mut self.plugins {
             match plugin.answers() {
-                Ok(actions) => actions.iter().for_each(|a| record_plugin_action(&mut self.plugin_messages, a)),
-                Err(why) => self.plugin_messages.push(why),
+                Ok(actions) => {
+                    let before = self.plugin_messages.len();
+                    actions.iter().for_each(|a| record_plugin_action(&mut self.plugin_messages, a));
+                    // One line is all there's room for: the newest.
+                    if let Some(last) = self.plugin_messages[before..].last() {
+                        let line: String = last.chars().map(|c| if c.is_control() { ' ' } else { c }).take(200).collect();
+                        self.events.push(Event::Notice(format!("{}: {line}", plugin.id())));
+                    }
+                }
+                Err(why) => {
+                    self.events.push(Event::Notice(why.clone()));
+                    self.plugin_messages.push(why);
+                }
             }
         }
         self.plugins.retain(|p| !p.has_ended());

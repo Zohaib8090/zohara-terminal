@@ -89,20 +89,7 @@ pub fn home() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| "/".into())
 }
 
-fn base(variable: &str, fallback: &str) -> PathBuf {
-    let own = std::env::var_os(variable).map(PathBuf::from).filter(|p| p.is_absolute());
-    own.unwrap_or_else(|| home().join(fallback)).join("zohara/terminal")
-}
-
-/// Where the app keeps the history and saved tabs.
-pub fn data_dir() -> PathBuf {
-    base("XDG_DATA_HOME", ".local/share")
-}
-
-/// Where the settings, themes, workflows and plugins are.
-pub fn config_dir() -> PathBuf {
-    base("XDG_CONFIG_HOME", ".config")
-}
+pub use ut_profile::{config_dir, data_dir};
 
 /// The user's documents folder, or home.
 pub fn documents() -> PathBuf {

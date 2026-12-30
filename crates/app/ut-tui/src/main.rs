@@ -13,6 +13,7 @@
 //!   Ctrl+B then /  search (Enter: older, Tab: newer, Esc: done)
 //!   Ctrl+B then [ / ]  previous / next command
 //!   Ctrl+B then s  type into every pane    Ctrl+B then P  keep nothing typed here
+//!   Ctrl+B then h  the commands you ran    Ctrl+B then ,  settings
 //!   Ctrl+B then u  reopen the closed tab   Ctrl+B then q  quit
 //!   Shift+PageUp / Shift+PageDown  scroll back through history (or the wheel)
 //!
@@ -41,22 +42,24 @@ use ratatui::Terminal as RatatuiTerminal;
 use std::io::{self, stdout, Write};
 use std::time::{Duration, Instant};
 use ut_input::{Key as UtKey, Modifiers as UtMods, MouseButton};
-use ut_tui::{App, MouseInput, MouseKind, Options};
+use ut_tui::{App, MouseInput, MouseKind};
 use ut_ui::{Direction, Rect as URect, Side};
 
 fn main() -> io::Result<()> {
     ut_plugin_loader::host_if_asked();
     let allow_osc52 = std::env::args().any(|a| a == "--allow-osc52");
     let (cols, rows) = crossterm::terminal::size().unwrap_or((80, 24));
-    let (settings, broken) = ut_profile::ProfileService::load_or_recover(ut_profile::config_path());
-    if let Some(why) = broken {
-        eprintln!("ut-tui: the settings can't be read, using the usual ones: {why}");
-    }
+    let (settings, mut problem) = ut_profile::ProfileService::load_or_recover(ut_profile::config_path());
     // The desktop window edits this profile.
     let profile = settings.config().profiles.get("default").cloned().unwrap_or_default();
     let allow_osc52 = allow_osc52 || profile.allow_clipboard_write.unwrap_or(false);
-    let options = Options::from_profile(&profile);
+    let options = ut_tui::panel::options(&profile);
     let mut app = App::with_options(cols.saturating_sub(2).max(1), rows.saturating_sub(3).max(1), options)?;
+
+    if profile.plugins.unwrap_or(false) {
+        app.load_users_plugins();
+    }
+    problem = problem.or(ut_tui::panel::begin(&mut app, &profile));
 
     enable_raw_mode()?;
     stdout().execute(EnterAlternateScreen)?;
@@ -65,7 +68,7 @@ fn main() -> io::Result<()> {
     let backend = CrosstermBackend::new(stdout());
     let mut terminal = RatatuiTerminal::new(backend)?;
 
-    let result = run(&mut terminal, &mut app, allow_osc52);
+    let result = run(&mut terminal, &mut app, allow_osc52, problem);
 
     let _ = stdout().execute(DisableBracketedPaste);
     let _ = stdout().execute(DisableMouseCapture);
@@ -83,16 +86,28 @@ struct MouseState {
     last_click: Option<(Instant, u16, u16, u8)>,
 }
 
-fn run(terminal: &mut RatatuiTerminal<CrosstermBackend<io::Stdout>>, app: &mut App, allow_osc52: bool) -> io::Result<()> {
+fn run(terminal: &mut RatatuiTerminal<CrosstermBackend<io::Stdout>>, app: &mut App, mut allow_osc52: bool, problem: Option<String>) -> io::Result<()> {
     let mut prefix_pending = false;
     let mut mouse = MouseState::default();
+    let mut notice = problem.map(|p| (p, Instant::now()));
 
     loop {
         app.pump_all();
+        for event in app.take_events() {
+            match event {
+                ut_tui::Event::Notice(text) => notice = Some((text, Instant::now())),
+                ut_tui::Event::Bell { .. } => {
+                    stdout().write_all(b"\x07")?;
+                    stdout().flush()?;
+                }
+                _ => {}
+            }
+        }
+        notice = notice.filter(|(_, at)| at.elapsed() < Duration::from_secs(8));
         let size = terminal.size()?;
         let area = Rect::new(0, 0, size.width, size.height);
         ut_tui::fit_panes(app, area);
-        terminal.draw(|f| ut_tui::draw(f, app))?;
+        terminal.draw(|f| ut_tui::draw(f, app, notice.as_ref().map(|(t, _)| t.as_str())))?;
 
         // Programs' clipboard writes: passed to the real terminal only if
         // allowed; always drained.
@@ -116,6 +131,16 @@ fn run(terminal: &mut RatatuiTerminal<CrosstermBackend<io::Stdout>>, app: &mut A
                     continue;
                 }
                 let (code, mods) = (key_event.code, key_event.modifiers);
+
+                if app.panel.is_some() && !app.prompt.is_prompting() {
+                    if let Some((key, _)) = translate(code, mods).filter(|(_, m)| !m.ctrl && !m.alt) {
+                        if app.panel_key(key) == ut_tui::panel::After::Settings {
+                            let (settings, _) = ut_profile::ProfileService::load_or_recover(ut_profile::config_path());
+                            allow_osc52 = settings.config().profiles.get("default").and_then(|p| p.allow_clipboard_write).unwrap_or(false);
+                        }
+                    }
+                    continue;
+                }
 
                 if app.find.is_some() {
                     search_key(app, code);
@@ -144,6 +169,8 @@ fn run(terminal: &mut RatatuiTerminal<CrosstermBackend<io::Stdout>>, app: &mut A
                         KeyCode::Char('&') => app.close_tab(),
                         KeyCode::Char(d @ '1'..='9') => app.select_tab(d as usize - '1' as usize),
                         KeyCode::Char('q') => app.should_quit = true,
+                        KeyCode::Char(',') => app.panel = Some(ut_tui::panel::settings()),
+                        KeyCode::Char('h') => app.panel = Some(ut_tui::panel::history(app)),
                         KeyCode::Char('/') => app.find = Some(Default::default()),
                         KeyCode::Char('[') => app.jump_to_command(true),
                         KeyCode::Char(']') => app.jump_to_command(false),
@@ -189,7 +216,13 @@ fn run(terminal: &mut RatatuiTerminal<CrosstermBackend<io::Stdout>>, app: &mut A
                     app.handle_key(key, ut_mods);
                 }
             }
+            Event::Paste(text) if app.panel.is_some() => {
+                for c in text.chars().filter(|c| !c.is_control()) {
+                    app.panel_key(UtKey::Char(c));
+                }
+            }
             Event::Paste(text) => app.paste(&text),
+            Event::Mouse(_) if app.panel.is_some() => {}
             Event::Mouse(ev) => {
                 if let Some(text) = handle_mouse(app, &mut mouse, ev, terminal.size()?) {
                     copy_to_host_clipboard(&text)?;

@@ -141,22 +141,41 @@ impl Store {
         self.write(self.history.all())
     }
 
-    /// Encrypted files are written whole, so first take in what other
-    /// windows added.
-    fn save(&mut self) -> io::Result<()> {
-        if let (Some(vault), Ok(data)) = (&self.vault, std::fs::read(&self.path)) {
-            if let Ok(content) = vault.unseal(&data) {
-                let mine: std::collections::HashSet<(u64, String)> =
-                    self.history.all().iter().map(|e| (e.timestamp, ut_secrets::redact(&e.command))).collect();
-                for e in parse(&content).all() {
-                    if !mine.contains(&(e.timestamp, e.command.clone())) {
-                        self.history.push(e.clone());
-                    }
-                }
-                self.history.entries.sort_by_key(|e| e.timestamp);
+    /// Take in what other windows added since this one read the file. Do
+    /// this before writing the file whole.
+    fn refresh(&mut self) {
+        let Ok(data) = std::fs::read(&self.path) else { return };
+        let content = match &self.vault {
+            Some(vault) => vault.unseal(&data).ok(),
+            None => (!is_vault(&data)).then_some(data),
+        };
+        let Some(content) = content else { return };
+        let mine: std::collections::HashSet<(u64, String)> = self.history.all().iter().map(|e| (e.timestamp, ut_secrets::redact(&e.command))).collect();
+        for e in parse(&content).all() {
+            if !mine.contains(&(e.timestamp, e.command.clone())) {
+                self.history.push(e.clone());
             }
         }
-        self.write(self.history.all())
+        self.history.entries.sort_by_key(|e| e.timestamp);
+    }
+
+    fn save(&mut self) -> io::Result<()> {
+        self.refresh();
+        self.rewrite()
+    }
+
+    /// Delete every use of a command.
+    pub fn forget(&mut self, command: &str) -> io::Result<()> {
+        self.refresh();
+        self.history.clear_where(|e| e.command == command);
+        self.rewrite()
+    }
+
+    /// Keep a command among the saved ones, or no longer.
+    pub fn star(&mut self, command: &str, on: bool) -> io::Result<()> {
+        self.refresh();
+        self.history.set_favorite(command, on);
+        self.rewrite()
     }
 
     fn write(&self, entries: &[HistoryEntry]) -> io::Result<()> {
@@ -169,12 +188,14 @@ impl Store {
 
     /// Encrypt the file from now on, or change its passphrase.
     pub fn encrypt(&mut self, passphrase: &str) -> io::Result<()> {
+        self.refresh();
         self.vault = Some(Vault::create(passphrase).map_err(other)?);
         self.rewrite()
     }
 
     /// Go back to a plain file.
     pub fn decrypt(&mut self) -> io::Result<()> {
+        self.refresh();
         self.vault = None;
         self.rewrite()
     }
@@ -311,5 +332,24 @@ mod tests {
         assert_eq!(parse_shell_history("ls\n#1700000000\nmake\n"), [(0, "ls".into()), (1700000000, "make".into())]);
         assert_eq!(parse_shell_history(": 1700000000:0;git status\n"), [(1700000000, "git status".to_string())]);
         assert_eq!(parse_shell_history("- cmd: cd /tmp\n  when: 5\n  paths:\n    - /tmp\n"), [(5, "cd /tmp".to_string())]);
+    }
+
+    #[test]
+    fn two_windows_dont_lose_each_others_commands() {
+        let path = std::env::temp_dir().join(format!("ut-history-two-{}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let open = || match Store::open(&path).unwrap() {
+            Opened::Ready(s) => s,
+            Opened::Locked(_) => panic!("locked"),
+        };
+        let entry = |command: &str, timestamp| HistoryEntry { command: command.into(), timestamp, ..HistoryEntry::now("", "/", "default") };
+        let (mut a, mut b) = (open(), open());
+        a.add(entry("one", 1)).unwrap();
+        b.add(entry("two", 2)).unwrap();
+        a.star("one", true).unwrap();
+        b.forget("one").unwrap();
+        let left: Vec<String> = open().history.all().iter().map(|e| e.command.clone()).collect();
+        assert_eq!(left, ["two"]);
+        std::fs::remove_file(&path).unwrap();
     }
 }

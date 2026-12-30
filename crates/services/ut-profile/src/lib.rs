@@ -131,16 +131,25 @@ impl ProfileService {
     }
 }
 
-/// The config file both front ends read:
-/// `$XDG_CONFIG_HOME/zohara/terminal/config.toml` (or `~/.config/...`).
+fn base(variable: &str, fallback: &str) -> PathBuf {
+    let own = std::env::var_os(variable).map(PathBuf::from).filter(|p| p.is_absolute());
+    let home = || std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| "/".into());
+    own.unwrap_or_else(|| home().join(fallback)).join("zohara/terminal")
+}
+
+/// Where the history and saved tabs are.
+pub fn data_dir() -> PathBuf {
+    base("XDG_DATA_HOME", ".local/share")
+}
+
+/// Where the settings, themes, workflows and plugins are.
+pub fn config_dir() -> PathBuf {
+    base("XDG_CONFIG_HOME", ".config")
+}
+
+/// The settings file both front ends use.
 pub fn config_path() -> PathBuf {
-    let base = std::env::var("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .ok()
-        .filter(|p| p.is_absolute())
-        .or_else(|| std::env::var("HOME").ok().map(|h| PathBuf::from(h).join(".config")))
-        .unwrap_or_else(|| PathBuf::from(".config"));
-    base.join("zohara").join("terminal").join("config.toml")
+    config_dir().join("config.toml")
 }
 
 #[cfg(test)]

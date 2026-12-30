@@ -213,17 +213,9 @@ impl GuiApp {
     }
 
     fn load_plugins(&mut self) {
-        // One trusted publisher per line: the key, then a name.
-        let keys = std::fs::read_to_string(desktop::config_dir().join("trusted-publishers")).unwrap_or_default();
-        for line in keys.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
-            let (key, name) = line.split_once(char::is_whitespace).unwrap_or((line, "trusted"));
-            self.app.trust_plugin_publisher(key, name.trim());
-        }
-        let folder = desktop::config_dir().join("plugins");
-        if folder.is_dir() {
-            let n = self.app.load_plugins_from_dir(&folder);
-            self.say(f("{} plugins loaded", &[&n.to_string()]));
-        }
+        let started = self.app.load_users_plugins();
+        let failed = self.app.plugin_messages.iter().find(|m| m.starts_with("plugin not loaded")).cloned();
+        self.say(failed.unwrap_or_else(|| f("{} plugins loaded", &[&started.to_string()])));
     }
 
     /// Carry the settings over to everything that's open.

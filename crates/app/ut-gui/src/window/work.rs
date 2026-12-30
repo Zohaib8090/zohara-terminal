@@ -212,14 +212,8 @@ impl GuiApp {
                 self.pages.sessions.reload();
             }
             Do::ClearHistory => self.with_history(Store::clear),
-            Do::ForgetCommand(c) => self.with_history(|h| {
-                h.history.clear_where(|e| e.command == c);
-                h.rewrite()
-            }),
-            Do::StarCommand(c, on) => self.with_history(|h| {
-                h.history.set_favorite(&c, on);
-                h.rewrite()
-            }),
+            Do::ForgetCommand(c) => self.with_history(|h| h.forget(&c)),
+            Do::StarCommand(c, on) => self.with_history(|h| h.star(&c, on)),
             Do::ImportHistory => self.import_history(),
             Do::LockHistory(password) => {
                 self.with_history(|h| h.encrypt(&password));
