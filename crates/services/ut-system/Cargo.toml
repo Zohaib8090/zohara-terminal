@@ -1,0 +1,9 @@
+[package]
+name = "ut-system"
+description = "Reads about the computer (hardware, disks, services, logs, snapshots, packages) and writes a support report; changes are handed back as commands to run in the terminal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ut-secrets = { path = "../ut-secrets" }

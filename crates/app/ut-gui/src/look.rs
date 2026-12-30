@@ -126,11 +126,11 @@ pub fn install_fonts(ctx: &egui::Context, mono: Option<&str>) {
     add("ui", "sans-serif", &[(FontFamily::Proportional, true)]);
     let mono_pattern = mono.map(|m| format!("{m}:spacing=mono")).unwrap_or_else(|| "monospace".into());
     add("mono", &mono_pattern, &[(FontFamily::Monospace, true)]);
-    // U+FEDF is an Arabic letter in its joined shape; a font that has it can
-    // draw the shaped text `ut-bidi` produces.
+    // Letters in their joined shapes, which is how `ut-bidi` hands over
+    // Arabic text. U+FBA6 and U+FBAE are Urdu's own he and ye: a font can
+    // have the Arabic letters and lack these, so one with all is asked for.
     let both = [(FontFamily::Proportional, false), (FontFamily::Monospace, false)];
-    add("arabic-mono", "DejaVu Sans Mono:charset=fedf", &both);
-    add("arabic", ":charset=fedf fb8a", &both);
+    add("arabic", "sans-serif:charset=fedf fb8a fba6 fbae", &both);
     add("symbols", ":charset=23f5 2714", &both);
     add("cjk", ":lang=zh-cn", &both);
     ctx.set_fonts(fonts);

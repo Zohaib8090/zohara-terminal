@@ -60,6 +60,64 @@ pub struct Profile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allow_clipboard_write: Option<bool>,
 
+    /// Height of a line compared with the font's own (1.0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_spacing: Option<f32>,
+    /// Blink the cursor when the program running doesn't say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor_blink: Option<bool>,
+    /// How solid the terminal's background is, 0.5 to 1.0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<f32>,
+    /// Interface language: "en", "ur" or "ar".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+    /// Join and order Urdu and Arabic text on screen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub right_to_left: Option<bool>,
+    /// Start Bash, Zsh and Fish with the marks that show where commands begin and end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell_marks: Option<bool>,
+    /// Ask for a typed "yes" before the most destructive commands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub type_to_confirm: Option<bool>,
+    /// Keep a history of commands on disk.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_history: Option<bool>,
+    /// Clear what was copied from here after this many seconds (0: never).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clear_clipboard_after: Option<u32>,
+    /// Notify when a command took at least this many seconds (0: never).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notify_after: Option<u32>,
+    /// Open the tabs of the last time again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restore_tabs: Option<bool>,
+    /// No blinking and no animations.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reduced_motion: Option<bool>,
+    /// Show the line at the bottom with the folder and the last result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_bar: Option<bool>,
+    /// Show a row of keys for touch screens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_bar: Option<bool>,
+    /// Which assistant to ask: "off", "ollama" or "server".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assistant: Option<String>,
+    /// Address of the assistant's server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assistant_address: Option<String>,
+    /// Name of the model to ask for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assistant_model: Option<String>,
+    /// Name of the environment variable that holds the server's key. The key itself is never written to the settings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assistant_key_variable: Option<String>,
+    /// Load plugins from the plugins folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugins: Option<bool>,
+
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub startup_commands: Vec<String>,
 }
@@ -100,6 +158,25 @@ impl Profile {
             warning_sensitivity: self.warning_sensitivity.clone().or_else(|| parent.warning_sensitivity.clone()),
             tab_color: self.tab_color.clone().or_else(|| parent.tab_color.clone()),
             allow_clipboard_write: self.allow_clipboard_write.or(parent.allow_clipboard_write),
+            line_spacing: self.line_spacing.or(parent.line_spacing),
+            cursor_blink: self.cursor_blink.or(parent.cursor_blink),
+            opacity: self.opacity.or(parent.opacity),
+            language: self.language.clone().or_else(|| parent.language.clone()),
+            right_to_left: self.right_to_left.or(parent.right_to_left),
+            shell_marks: self.shell_marks.or(parent.shell_marks),
+            type_to_confirm: self.type_to_confirm.or(parent.type_to_confirm),
+            keep_history: self.keep_history.or(parent.keep_history),
+            clear_clipboard_after: self.clear_clipboard_after.or(parent.clear_clipboard_after),
+            notify_after: self.notify_after.or(parent.notify_after),
+            restore_tabs: self.restore_tabs.or(parent.restore_tabs),
+            reduced_motion: self.reduced_motion.or(parent.reduced_motion),
+            status_bar: self.status_bar.or(parent.status_bar),
+            key_bar: self.key_bar.or(parent.key_bar),
+            assistant: self.assistant.clone().or_else(|| parent.assistant.clone()),
+            assistant_address: self.assistant_address.clone().or_else(|| parent.assistant_address.clone()),
+            assistant_model: self.assistant_model.clone().or_else(|| parent.assistant_model.clone()),
+            assistant_key_variable: self.assistant_key_variable.clone().or_else(|| parent.assistant_key_variable.clone()),
+            plugins: self.plugins.or(parent.plugins),
             startup_commands,
         }
     }

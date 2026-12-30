@@ -448,7 +448,16 @@ impl App {
                             break;
                         }
                     }
-                    Ok(None) => break,
+                    Ok(None) => {
+                        // Something left in the background can keep the
+                        // terminal open after its shell has gone.
+                        match pane.try_wait() {
+                            Ok(ut_pty::PtyExitStatus::Exited(c)) => ended.push((pane.id, Some(c))),
+                            Ok(ut_pty::PtyExitStatus::Signaled(s)) => ended.push((pane.id, Some(128 + s))),
+                            _ => {}
+                        }
+                        break;
+                    }
                     Err(_) => {
                         ended.push((pane.id, None));
                         break;
@@ -635,6 +644,23 @@ impl App {
             pane.terminal.set_scrollback_limit(options.scrollback);
         }
         self.options = options;
+    }
+
+    /// The descriptors of all live panes, for waiting for output.
+    pub fn output_fds(&self) -> Vec<i32> {
+        let panes = self.tab.panes().iter().chain(self.parked.iter().flat_map(|s| s.tab.panes()));
+        panes.filter(|p| self.ended(p.id).is_none()).map(Pane::output_fd).collect()
+    }
+
+    /// Is something about to happen without new output or input: an Enter
+    /// waiting for a quiet screen, commands for shells that are starting?
+    pub fn is_waiting(&self) -> bool {
+        self.waiting_enter.is_some() || !self.startup.is_empty()
+    }
+
+    /// End every shell, when the app closes.
+    pub fn hang_up_all(&self) {
+        self.tab.panes().iter().chain(self.parked.iter().flat_map(|s| s.tab.panes())).for_each(Pane::hangup);
     }
 
     /// Every pane in every tab.
@@ -1443,11 +1469,24 @@ impl App {
             if tab.named {
                 return tab.name.clone();
             }
-            tab.active_pane().map(|p| p.terminal.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| tab.name.clone())
+            tab.active_pane().map(|p| p.terminal.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| self.plain_title(tab))
         };
         let mut out: Vec<(String, bool)> = self.parked.iter().map(|slot| (label(&slot.tab), false)).collect();
         out.insert(self.active_tab, (label(&self.tab), true));
         out
+    }
+
+    /// A title for a shell that sets none: what's running, or the folder.
+    fn plain_title(&self, tab: &Tab) -> String {
+        let Some(id) = tab.active_pane().map(|p| p.id) else { return tab.name.clone() };
+        if let Some(program) = self.running_in(id) {
+            return program;
+        }
+        let folder = self.folder_of(id).unwrap_or_default();
+        if std::env::var("HOME").is_ok_and(|h| h == folder) {
+            return "~".into();
+        }
+        folder.rsplit('/').find(|part| !part.is_empty()).map(str::to_string).unwrap_or_else(|| tab.name.clone())
     }
 
     /// Open a new tab with one shell, right after the current one, and
@@ -1777,9 +1816,11 @@ fn summarize(report: &Report) -> Vec<String> {
 
 /// Whether `key` mutates the shell's line buffer in a way the local
 /// tracker cannot follow. These desync the tracker (Enter then requires
-/// [`PromptState::ConfirmingUnknown`]); keys *not* listed here leave the
-/// buffer's content alone (pure cursor moves, Escape, F-keys) or are
-/// already tracked (chars, Backspace, Ctrl+C, Ctrl+U).
+/// reading the line off the screen). Moving the cursor counts: what's typed
+/// next goes into the middle of the line, while the tracker would add it to
+/// the end, so `-rf x`, Home, `rm ` would look harmless. Escape counts too,
+/// for shells in vi mode. Keys *not* listed here are F-keys or are already
+/// tracked (chars, Backspace, Ctrl+C, Ctrl+U).
 fn line_buffer_mutation(key: Key, mods: Modifiers) -> bool {
     match key {
         // History recall (replaces the whole line), completion (inserts
@@ -1787,9 +1828,10 @@ fn line_buffer_mutation(key: Key, mods: Modifiers) -> bool {
         Key::Up | Key::Down | Key::Tab | Key::Delete | Key::Insert => true,
         // PageUp/PageDown are history keys in some shells (e.g. zsh).
         Key::PageUp | Key::PageDown => true,
-        // Emacs bindings that edit unseen: Ctrl+R (search), Ctrl+W (kill
-        // word back), Ctrl+K (kill to end), Ctrl+Y (yank), Ctrl+T (transpose).
-        Key::Char('r') | Key::Char('w') | Key::Char('k') | Key::Char('y') | Key::Char('t') if mods.ctrl => true,
+        Key::Left | Key::Right | Key::Home | Key::End | Key::Escape | Key::Backspace => true,
+        // Every other Ctrl letter edits, moves or searches in some shell;
+        // Ctrl+L only clears the screen around the line.
+        Key::Char(c) if mods.ctrl => !matches!(c, 'l' | 'c' | 'u'),
         // All other Alt/meta bindings are emacs word/line operations by
         // default (Alt+D, Alt+Backspace, …) — treat them as edits.
         _ => mods.alt,
@@ -1980,18 +2022,19 @@ mod tests {
         assert!(matches!(app.prompt, PromptState::ConfirmingUnknown));
     }
 
-    /// Pure cursor moves don't change the buffer's content — moving within
-    /// the line must not turn every later Enter into a confirmation.
+    /// Typing after a cursor move goes into the middle of the line, which
+    /// the tracker can't follow, so it mustn't be trusted any more. What
+    /// the app does then, with real shells, is in `tests/real_shells.rs`.
     #[test]
-    fn cursor_moves_do_not_desync_the_tracker() {
-        let mut app = App::new(80, 24).unwrap();
-        for c in "ls -la".chars() {
-            app.handle_key(Key::Char(c), Modifiers::none());
+    fn a_cursor_move_stops_the_tracker_from_being_trusted() {
+        for key in [Key::Left, Key::Right, Key::Home, Key::End, Key::Escape] {
+            let mut app = App::new(80, 24).unwrap();
+            app.handle_key(Key::Char('x'), Modifiers::none());
+            app.handle_key(key, Modifiers::none());
+            let id = app.active_pane_id().unwrap();
+            assert!(app.desynced_lines.contains(&id), "{key:?}");
+            assert!(!app.pending_lines.contains_key(&id));
         }
-        app.handle_key(Key::Left, Modifiers::none());
-        app.handle_key(Key::Right, Modifiers::none());
-        app.handle_key(Key::Enter, Modifiers::none());
-        assert_eq!(app.prompt, PromptState::Normal);
     }
 
     #[test]

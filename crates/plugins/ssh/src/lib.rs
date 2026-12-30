@@ -88,6 +88,36 @@ fn set(current: &mut Option<HostProfile>, f: impl FnOnce(&mut HostProfile)) {
     }
 }
 
+/// Can `value` stand in an SSH config line, or as an `ssh` argument, and
+/// mean only itself?
+pub fn is_safe_word(value: &str) -> bool {
+    !value.is_empty() && !value.starts_with('-') && value.chars().all(|c| c.is_ascii_alphanumeric() || "._-@:[]%+~/,".contains(c))
+}
+
+/// A host as a block for `~/.ssh/config`. `None` if a value couldn't be
+/// written there safely (a line break could smuggle in another setting,
+/// such as a command to run).
+pub fn host_block(host: &HostProfile) -> Option<String> {
+    if !is_safe_word(&host.alias) || host.alias.contains(['/', '@', ':', ',']) {
+        return None;
+    }
+    let mut out = format!("\nHost {}\n", host.alias);
+    for (key, value) in [("HostName", &host.hostname), ("User", &host.user), ("IdentityFile", &host.identity_file), ("ProxyJump", &host.proxy_jump)] {
+        if let Some(v) = value.as_deref().filter(|v| !v.is_empty()) {
+            // A key file may have spaces in its name.
+            let quoted = key == "IdentityFile" && !v.contains(['"', '\n', '\r']) && v.contains(' ');
+            if !quoted && !is_safe_word(v) {
+                return None;
+            }
+            out.push_str(&if quoted { format!("    {key} \"{v}\"\n") } else { format!("    {key} {v}\n") });
+        }
+    }
+    if let Some(port) = host.port {
+        out.push_str(&format!("    Port {port}\n"));
+    }
+    Some(out)
+}
+
 /// An in-memory registry of saved hosts, keyed by alias, with simple
 /// group/tag lookups ("Host groups", "Host tags").
 #[derive(Default)]
@@ -227,5 +257,15 @@ mod tests {
         let ctx = PluginContext::new(Permissions::read_only(), &priv_ctx, &lines, None);
         let action = plugin.on_command(&ctx, "ssh target");
         assert!(matches!(action, PluginAction::ShowMessage(_)));
+    }
+
+    #[test]
+    fn a_new_host_reads_back_and_cant_carry_another_setting() {
+        let h = HostProfile { alias: "web".into(), hostname: Some("10.0.0.5".into()), user: Some("me".into()), port: Some(2200), proxy_jump: Some("me@gate:22".into()), identity_file: Some("~/my keys/id".into()), ..Default::default() };
+        let read = parse_ssh_config(&host_block(&h).unwrap());
+        assert_eq!((read[0].port, read[0].proxy_jump.clone(), read[0].user.clone()), (h.port, h.proxy_jump.clone(), h.user.clone()));
+        for bad in ["x\nProxyCommand touch /tmp/p", "-oProxyCommand=x", "a b", "$(x)", "`x`"] {
+            assert_eq!(host_block(&HostProfile { hostname: Some(bad.into()), ..h.clone() }), None, "{bad}");
+        }
     }
 }

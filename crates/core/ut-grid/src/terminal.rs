@@ -110,6 +110,7 @@ pub struct Terminal {
     /// Text and background colour, for programs that ask (OSC 10 and 11) to
     /// pick a light or dark look.
     pub default_colors: ((u8, u8, u8), (u8, u8, u8)),
+    default_cursor: (CursorShape, bool),
 }
 
 /// What a selection snaps to while it's dragged out.
@@ -188,11 +189,21 @@ impl Terminal {
             blocks: Blocks::default(),
             input_start: None,
             replies: Vec::new(),
+            default_cursor: (CursorShape::default(), true),
             default_colors: ((228, 228, 231), (20, 20, 23)),
         }
     }
 
     /// How many lines of history to keep.
+    /// The cursor the user prefers, used until a program picks one and
+    /// whenever a program asks for "the default".
+    pub fn set_default_cursor(&mut self, shape: CursorShape, blink: bool) {
+        if (self.cursor_shape, self.cursor_blink) == self.default_cursor {
+            (self.cursor_shape, self.cursor_blink) = (shape, blink);
+        }
+        self.default_cursor = (shape, blink);
+    }
+
     pub fn set_scrollback_limit(&mut self, lines: usize) {
         self.primary.scrollback_limit = lines;
     }
@@ -1119,13 +1130,16 @@ impl Terminal {
                 }
             }
             'q' if csi.has_space_intermediate() => {
-                self.cursor_shape = match n(1) {
-                    0..=2 => CursorShape::Block,
-                    3 | 4 => CursorShape::Underline,
-                    5 | 6 => CursorShape::Bar,
-                    _ => self.cursor_shape,
+                (self.cursor_shape, self.cursor_blink) = match n(0) {
+                    0 => self.default_cursor,
+                    1 => (CursorShape::Block, true),
+                    2 => (CursorShape::Block, false),
+                    3 => (CursorShape::Underline, true),
+                    4 => (CursorShape::Underline, false),
+                    5 => (CursorShape::Bar, true),
+                    6 => (CursorShape::Bar, false),
+                    _ => (self.cursor_shape, self.cursor_blink),
                 };
-                self.cursor_blink = matches!(n(1), 0 | 1 | 3 | 5);
             }
             _ => {}
         }
@@ -1153,9 +1167,12 @@ impl Terminal {
             (None, b'c') => {
                 let (cols, rows) = (self.cols(), self.rows());
                 let (limit, colors, blocks) = (self.primary.scrollback_limit, self.default_colors, std::mem::take(&mut self.blocks));
+                let cursor = self.default_cursor;
                 *self = Terminal::new(cols, rows);
                 self.primary.scrollback_limit = limit;
                 self.default_colors = colors;
+                self.default_cursor = cursor;
+                (self.cursor_shape, self.cursor_blink) = cursor;
                 self.blocks = blocks;
             }
             _ => {}

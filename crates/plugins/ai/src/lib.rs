@@ -17,7 +17,7 @@
 
 mod provider;
 
-pub use provider::{AiProvider, NetworkAssistant, OllamaProvider, ProviderError};
+pub use provider::{command_prompt, ChatServerProvider, Suggestion, AiProvider, NetworkAssistant, OllamaProvider, ProviderError};
 
 use std::collections::HashMap;
 use ut_plugin_api::{Permissions, Plugin, PluginAction, PluginContext};

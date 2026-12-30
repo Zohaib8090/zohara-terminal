@@ -1,20 +1,25 @@
-//! `ut-gui`: the real native OS window (Section 4 "Windows") this project
-//! was missing — an `eframe`/`egui` front end over the exact same
-//! `ut_tui::App` state machine `ut-tui` uses (panes, split layout, and the
-//! Enter-time `ut-safety` confirmation gate), so nothing about pane
-//! management or command safety had to be reimplemented or re-verified:
-//! only rendering (`render.rs`, `Grid` → `egui::text::LayoutJob`) and input
-//! translation (`main.rs`, `egui::Event` → `ut_input::Key`) are new.
+//! `ut-gui`: Zohara Terminal's own window, an `eframe`/`egui` front end
+//! over the same `ut_tui::App` the text front end uses. Panes, tabs, the
+//! shell and the check before risky commands live there; here are the
+//! drawing, the keyboard and mouse, and the pages at the side.
 //!
-//! Verified with real rendered screenshots (not just "it compiles") taken
-//! under a software-rendered `Xvfb` display in development — `ut-gui`'s
-//! own `--screenshot <path>` flag (see `main.rs`) drives exactly that
-//! capture, so it can be re-verified the same way at any time:
-//! `xvfb-run -a cargo run -p ut-gui -- --screenshot /tmp/out.png --exit-after-frames 5`.
+//! - [`window`]: the window itself and what happens in it each frame
+//! - [`paint`]: cells to shapes and text
+//! - [`pages`]: history, workflows, other computers, packages, settings…
+//! - [`frame`]: Zohara's round window buttons, moving and resizing
+//! - [`look`], [`widgets`], [`lang`]: colours and fonts, the pieces pages
+//!   are made of, and the words in three languages
+//!
+//! The window can be driven and photographed on a machine without a
+//! screen: see `scripts/screenshots.sh`.
 
+pub mod desktop;
+pub mod export;
 pub mod frame;
+pub mod lang;
 pub mod look;
-pub mod render;
+pub mod pages;
+pub mod paint;
 pub mod settings;
-
-pub use render::{grid_to_layout_job, grid_to_rows, terminal_to_layout_job};
+pub mod widgets;
+pub mod window;

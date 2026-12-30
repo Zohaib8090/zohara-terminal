@@ -16,6 +16,7 @@ members = [
     "crates/services/ut-profile",
     "crates/services/ut-notify",
     "crates/services/ut-shell",
+    "crates/services/ut-system",
     "crates/services/ut-secrets",
     "crates/plugins/ut-plugin-api",
     "crates/plugins/ut-plugin-signing",

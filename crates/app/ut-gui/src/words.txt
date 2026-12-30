@@ -1,0 +1,374 @@
+# English | Urdu | Arabic. One text per line; {} is filled in by the app.
+Settings|ترتیبات|الإعدادات
+Command history|کمانڈز کی ہسٹری|سجل الأوامر
+Workflows|ورک فلو|مسارات العمل
+Other computers|دوسرے کمپیوٹر|أجهزة أخرى
+Kept sessions|جاری سیشن|جلسات محفوظة
+Packages|پیکجز|الحزم
+This computer|یہ کمپیوٹر|هذا الجهاز
+Learn the terminal|ٹرمینل سیکھیں|تعلّم الطرفية
+Assistant|معاون|المساعد
+Keyboard shortcuts|کی بورڈ شارٹ کٹ|اختصارات لوحة المفاتيح
+Menu|مینو|القائمة
+Close|بند کریں|إغلاق
+Cancel|منسوخ کریں|إلغاء
+Save|محفوظ کریں|حفظ
+Unsave|محفوظ سے ہٹائیں|إلغاء الحفظ
+Saved|محفوظ|المحفوظة
+All|سب|الكل
+Copy|نقل کریں|نسخ
+Paste|چسپاں کریں|لصق
+Forget|بھول جائیں|نسيان
+Delete|حذف کریں|حذف
+Remove|ہٹائیں|إزالة
+Add|شامل کریں|إضافة
+Edit|ترمیم|تعديل
+Open|کھولیں|فتح
+Run|چلائیں|تشغيل
+Run it|چلا دیں|شغّله
+Don't|نہیں|لا
+Start|شروع کریں|بدء
+Stop|روکیں|إيقاف
+Restart|دوبارہ شروع کریں|إعادة التشغيل
+Restore|بحال کریں|استعادة
+Status|حالت|الحالة
+Log|لاگ|السجل
+End|ختم کریں|إنهاء
+Try|آزمائیں|جرّب
+Ask|پوچھیں|اسأل
+Lock|تالا لگائیں|قفل
+Reset|ری سیٹ|إعادة الضبط
+Up|اوپر|أعلى
+Search|تلاش|بحث
+Name|نام|الاسم
+Maximize|بڑا کریں|تكبير
+Minimize|چھوٹا کریں|تصغير
+New tab|نیا ٹیب|لسان جديد
+New window|نئی ونڈو|نافذة جديدة
+Close tab|ٹیب بند کریں|إغلاق اللسان
+Close the others|باقی سب بند کریں|إغلاق البقية
+Close the window|ونڈو بند کریں|إغلاق النافذة
+Open the closed tab again|بند کیا ہوا ٹیب پھر کھولیں|إعادة فتح اللسان المغلق
+Duplicate|ویسا ہی اور بنائیں|تكرار
+Duplicate tab|ایسا ہی ٹیب اور کھولیں|تكرار اللسان
+Rename|نام بدلیں|إعادة تسمية
+Rename tab|ٹیب کا نام بدلیں|إعادة تسمية اللسان
+Next tab|اگلا ٹیب|اللسان التالي
+Previous tab|پچھلا ٹیب|اللسان السابق
+Tab 1 to 9|ٹیب 1 سے 9|اللسان 1 إلى 9
+Tab colour|ٹیب کا رنگ|لون اللسان
+No colour|کوئی رنگ نہیں|بلا لون
+Tabs|ٹیبز|الألسنة
+Split panes|تقسیم شدہ حصے|الأقسام
+Split to the right|دائیں طرف تقسیم کریں|تقسيم إلى اليمين
+Split below|نیچے تقسیم کریں|تقسيم إلى الأسفل
+Go to a neighbour|ساتھ والے حصے میں جائیں|الانتقال إلى القسم المجاور
+Make it larger or smaller|بڑا یا چھوٹا کریں|تكبيره أو تصغيره
+Show only this one|صرف یہی دکھائیں|إظهار هذا فقط
+Show only this pane|صرف یہی حصہ دکھائیں|إظهار هذا القسم فقط
+Close this one|اسے بند کریں|إغلاق هذا
+Close this pane|یہ حصہ بند کریں|إغلاق هذا القسم
+Panes side by side|حصے ساتھ ساتھ|الأقسام جنبًا إلى جنب
+Panes on top of each other|حصے اوپر نیچے|الأقسام فوق بعضها
+One large pane, the rest beside it|ایک بڑا حصہ، باقی اس کے ساتھ|قسم كبير والبقية بجانبه
+Panes in a grid|حصے خانوں میں|الأقسام في شبكة
+Move this pane left|یہ حصہ بائیں لے جائیں|نقل هذا القسم إلى اليسار
+Move this pane right|یہ حصہ دائیں لے جائیں|نقل هذا القسم إلى اليمين
+Move this pane up|یہ حصہ اوپر لے جائیں|نقل هذا القسم إلى الأعلى
+Move this pane down|یہ حصہ نیچے لے جائیں|نقل هذا القسم إلى الأسفل
+Split the tab first.|پہلے ٹیب کو تقسیم کریں۔|قسّم اللسان أولًا.
+Type into every pane of this tab, or stop|اس ٹیب کے ہر حصے میں ایک ساتھ لکھیں، یا بند کریں|الكتابة في كل أقسام هذا اللسان أو إيقافها
+typing goes to every pane|ہر حصے میں لکھا جا رہا ہے|الكتابة تذهب إلى كل الأقسام
+Keep nothing typed in this pane, or keep it again|اس حصے میں لکھا کچھ یاد نہ رکھیں، یا پھر سے رکھیں|عدم حفظ ما يُكتب هنا أو حفظه من جديد
+private, nothing is kept|نجی، کچھ یاد نہیں رکھا جاتا|خاص، لا يُحفظ شيء
+Text|متن|النص
+Select everything|سب منتخب کریں|تحديد الكل
+Scroll|اوپر نیچے سرکائیں|التمرير
+Previous or next command|پچھلی یا اگلی کمانڈ|الأمر السابق أو التالي
+Go to the previous command|پچھلی کمانڈ پر جائیں|الانتقال إلى الأمر السابق
+Go to the next command|اگلی کمانڈ پر جائیں|الانتقال إلى الأمر التالي
+Open a link|لنک کھولیں|فتح رابط
+Copy the link|لنک نقل کریں|نسخ الرابط
+Edit in the terminal|ٹرمینل میں ترمیم کریں|تعديل في الطرفية
+Larger, smaller, normal text|بڑا، چھوٹا، عام متن|نص أكبر أو أصغر أو عادي
+Larger text|بڑا متن|نص أكبر
+Smaller text|چھوٹا متن|نص أصغر
+Normal text size|عام سائز کا متن|حجم النص العادي
+Window|ونڈو|النافذة
+Do anything by name|نام سے کچھ بھی کریں|افعل أي شيء باسمه
+What do you want to do?|آپ کیا کرنا چاہتے ہیں؟|ماذا تريد أن تفعل؟
+Full screen|پوری اسکرین|ملء الشاشة
+Keep on top|سب سے اوپر رکھیں|إبقاء في الأعلى
+Don't keep on top|سب سے اوپر نہ رکھیں|عدم الإبقاء في الأعلى
+Keep on top, or stop|سب سے اوپر رکھیں، یا نہ رکھیں|إبقاء في الأعلى أو إلغاؤه
+Small window that stays on top|چھوٹی ونڈو جو اوپر رہے|نافذة صغيرة تبقى في الأعلى
+Open this folder in the file manager|یہ فولڈر فائل مینیجر میں کھولیں|فتح هذا المجلد في مدير الملفات
+Open the folder|فولڈر کھولیں|فتح المجلد
+Save everything here as text|یہاں کا سب کچھ متن کے طور پر محفوظ کریں|حفظ كل ما هنا كنص
+Save everything here as a web page|یہاں کا سب کچھ ویب صفحے کے طور پر محفوظ کریں|حفظ كل ما هنا كصفحة ويب
+Copy the output|نتیجہ نقل کریں|نسخ الناتج
+Copy the command|کمانڈ نقل کریں|نسخ الأمر
+Type it again|پھر سے لکھیں|اكتبه مجددًا
+What does it do?|یہ کیا کرتی ہے؟|ماذا يفعل؟
+Save the output as text|نتیجہ متن کے طور پر محفوظ کریں|حفظ الناتج كنص
+Save the output as Markdown|نتیجہ مارک ڈاؤن کے طور پر محفوظ کریں|حفظ الناتج بصيغة Markdown
+Save the output as a web page|نتیجہ ویب صفحے کے طور پر محفوظ کریں|حفظ الناتج كصفحة ويب
+Saved as {}|{} کے نام سے محفوظ ہوا|حُفظ باسم {}
+It could not be saved: {}|محفوظ نہیں ہو سکا: {}|تعذّر الحفظ: {}
+It could not be opened.|کھل نہیں سکا۔|تعذّر الفتح.
+It can't be typed now: {}|ابھی لکھا نہیں جا سکتا: {}|لا يمكن كتابته الآن: {}
+A new shell could not be started: {}|نیا شیل شروع نہیں ہو سکا: {}|تعذّر بدء صدفة جديدة: {}
+Copied. Clearing it later needs wl-clipboard or xclip.|نقل ہو گیا۔ بعد میں صاف کرنے کے لیے wl-clipboard یا xclip چاہیے۔|تم النسخ. مسحه لاحقًا يحتاج إلى wl-clipboard أو xclip.
+Run this command?|یہ کمانڈ چلائیں؟|هل تشغّل هذا الأمر؟
+Run what's on the line?|جو لکھا ہے وہ چلائیں؟|هل تشغّل ما في السطر؟
+Paste this?|یہ چسپاں کریں؟|هل تلصق هذا؟
+The line was changed by the shell and can't be read here, so it couldn't be checked.|یہ سطر شیل نے بدلی ہے اور یہاں پڑھی نہیں جا سکتی، اس لیے جانچی نہیں گئی۔|غيّرت الصدفة هذا السطر ولا يمكن قراءته هنا، لذا لم يُفحص.
+Type {} and press Enter:|{} لکھیں اور Enter دبائیں:|اكتب {} ثم اضغط Enter:
+Still running: {}. Close the window anyway?|ابھی چل رہا ہے: {}۔ پھر بھی ونڈو بند کریں؟|ما زال يعمل: {}. هل تغلق النافذة رغم ذلك؟
+Still running in this tab: {}. Close it anyway?|اس ٹیب میں ابھی چل رہا ہے: {}۔ پھر بھی بند کریں؟|ما زال يعمل في هذا اللسان: {}. هل تغلقه رغم ذلك؟
+It ended with code {}. Enter starts it again, Esc closes it.|یہ کوڈ {} کے ساتھ ختم ہوا۔ Enter سے پھر شروع، Esc سے بند۔|انتهى بالرمز {}. اضغط Enter لإعادته أو Esc لإغلاقه.
+{} lines up. Back to the end|{} سطریں اوپر۔ آخر پر واپس جائیں|{} سطرًا للأعلى. العودة إلى النهاية
+Tell capitals apart|بڑے چھوٹے حروف الگ سمجھیں|مراعاة حالة الأحرف
+Regular expression|ریگولر ایکسپریشن|تعبير نمطي
+not a valid pattern|پیٹرن درست نہیں|نمط غير صالح
+none|کوئی نہیں|لا شيء
+Nothing found.|کچھ نہیں ملا۔|لم يُعثر على شيء.
+on {}|{} پر|على {}
+Git branch|گٹ برانچ|فرع Git
+administrator|منتظم|مدير النظام
+in a container|کنٹینر میں|داخل حاوية
+failed with|ناکام، کوڈ|فشل بالرمز
+How long the last command took|پچھلی کمانڈ میں کتنا وقت لگا|مدة آخر أمر
+Command failed|کمانڈ ناکام ہوئی|فشل الأمر
+Command finished|کمانڈ مکمل ہوئی|انتهى الأمر
+"{}" is done.|"{}" مکمل ہوا۔|اكتمل "{}".
+"{}" stopped before its end.|"{}" پورا ہونے سے پہلے رک گیا۔|توقّف "{}" قبل نهايته.
+{} plugins loaded|{} پلگ ان لوڈ ہوئے|تم تحميل {} إضافات
+Safe mode: default settings, nothing saved.|محفوظ موڈ: ابتدائی ترتیبات، کچھ محفوظ نہیں ہوگا۔|الوضع الآمن: إعدادات افتراضية ولا يُحفظ شيء.
+just now|ابھی ابھی|الآن
+{} min ago|{} منٹ پہلے|قبل {} دقيقة
+{} h ago|{} گھنٹے پہلے|قبل {} ساعة
+{} days ago|{} دن پہلے|قبل {} يوم
+Search commands|کمانڈز تلاش کریں|البحث في الأوامر
+Put it on the command line|کمانڈ لائن پر رکھیں|وضعه في سطر الأوامر
+Commands you save are kept here.|جو کمانڈز آپ محفوظ کریں وہ یہاں رہتی ہیں۔|الأوامر التي تحفظها تبقى هنا.
+Nothing here yet.|یہاں ابھی کچھ نہیں۔|لا شيء هنا بعد.
+Bring in my shell's history|میرے شیل کی ہسٹری لائیں|جلب سجل صدفتي
+Clear all|سب صاف کریں|مسح الكل
+Delete the whole command history?|کمانڈز کی پوری ہسٹری حذف کریں؟|هل تحذف سجل الأوامر كله؟
+Remove the password|پاس ورڈ ہٹائیں|إزالة كلمة المرور
+Lock with a password|پاس ورڈ لگائیں|القفل بكلمة مرور
+New password|نیا پاس ورڈ|كلمة مرور جديدة
+The password can't be recovered. Without it the history can't be opened.|پاس ورڈ واپس نہیں مل سکتا۔ اس کے بغیر ہسٹری نہیں کھلے گی۔|لا يمكن استعادة كلمة المرور. بدونها لا يُفتح السجل.
+Your history is locked. Type its password to open it.|آپ کی ہسٹری پر تالا ہے۔ کھولنے کے لیے پاس ورڈ لکھیں۔|سجلك مقفل. اكتب كلمة المرور لفتحه.
+Open history|ہسٹری کھولیں|فتح السجل
+The history is turned off, so nothing you run is kept.|ہسٹری بند ہے، اس لیے آپ کی کمانڈز یاد نہیں رکھی جاتیں۔|السجل متوقف، فلا يُحفظ ما تشغّله.
+Open settings|ترتیبات کھولیں|فتح الإعدادات
+The history could not be opened: {}|ہسٹری نہیں کھل سکی: {}|تعذّر فتح السجل: {}
+The history could not be saved: {}|ہسٹری محفوظ نہیں ہو سکی: {}|تعذّر حفظ السجل: {}
+The history now asks for this password when the terminal starts.|اب ٹرمینل شروع ہونے پر ہسٹری یہ پاس ورڈ مانگے گی۔|سيطلب السجل كلمة المرور هذه عند بدء الطرفية.
+{} commands added|{} کمانڈز شامل ہوئیں|أُضيف {} أمرًا
+Commands that run one after another in your terminal. Risky steps still ask first.|کمانڈز جو آپ کے ٹرمینل میں ایک کے بعد ایک چلتی ہیں۔ خطرناک قدم پہلے پوچھتے ہیں۔|أوامر تعمل واحدًا تلو الآخر في طرفيتك. الخطوات الخطرة تسأل أولًا.
+New workflow|نیا ورک فلو|مسار عمل جديد
+From my last commands|میری پچھلی کمانڈز سے|من أوامري الأخيرة
+Save as script|اسکرپٹ کے طور پر محفوظ کریں|حفظ كبرنامج نصي
+Delete the workflow "{}"?|ورک فلو "{}" حذف کریں؟|هل تحذف مسار العمل "{}"؟
+Before it starts|شروع ہونے سے پہلے|قبل أن يبدأ
+Steps|مراحل|الخطوات
+Tries|کوششیں|المحاولات
+Minutes at most|زیادہ سے زیادہ منٹ|الدقائق القصوى
+0 means no limit|0 کا مطلب کوئی حد نہیں|0 تعني بلا حد
+Go on if this step fails|یہ قدم ناکام ہو تو بھی آگے بڑھیں|المتابعة إن فشلت هذه الخطوة
+Add a step|قدم شامل کریں|إضافة خطوة
+Values to ask for|پوچھی جانے والی قدریں|القيم المطلوبة
+A step can use a value as {{NAME}}. You are asked for it each time.|قدم میں قدر کو {{NAME}} لکھ کر استعمال کریں۔ ہر بار آپ سے پوچھی جائے گی۔|يمكن للخطوة استخدام القيمة هكذا {{NAME}}. ستُسأل عنها كل مرة.
+usual value|عام قدر|القيمة المعتادة
+Add a value|قدر شامل کریں|إضافة قيمة
+Another workflow already has this name.|اس نام کا ورک فلو پہلے سے ہے۔|يوجد مسار عمل بهذا الاسم.
+The workflow can't start: {}|ورک فلو شروع نہیں ہو سکتا: {}|لا يمكن بدء مسار العمل: {}
+Running|چل رہا ہے|قيد التشغيل
+running|جاری|يعمل
+waiting|منتظر|ينتظر
+done|مکمل|تم
+skipped|چھوڑا گیا|تُخطّي
+took too long|بہت دیر لگی|استغرق طويلًا
+Computers from your SSH settings. Connecting uses the system's ssh with your own keys.|آپ کی SSH ترتیبات کے کمپیوٹر۔ رابطہ سسٹم کے ssh اور آپ کی اپنی کیز سے ہوتا ہے۔|أجهزة من إعدادات SSH لديك. يتم الاتصال عبر ssh النظام وبمفاتيحك.
+Search, or type user@address|تلاش کریں، یا user@address لکھیں|ابحث أو اكتب user@address
+No computers saved yet.|ابھی کوئی کمپیوٹر محفوظ نہیں۔|لا أجهزة محفوظة بعد.
+Connect|جڑیں|اتصال
+through|بذریعہ|عبر
+Move files|فائلیں منتقل کریں|نقل الملفات
+Forward a port|پورٹ آگے بھیجیں|توجيه منفذ
+Send my key|میری کی بھیجیں|إرسال مفتاحي
+Lets you connect without a password|پاس ورڈ کے بغیر جڑنے دیتا ہے|يتيح الاتصال دون كلمة مرور
+Add a computer|کمپیوٹر شامل کریں|إضافة جهاز
+Short name|مختصر نام|اسم قصير
+Address|پتہ|العنوان
+User name there|وہاں کا یوزر نام|اسم المستخدم هناك
+Port|پورٹ|المنفذ
+Key file|کی فائل|ملف المفتاح
+Connect through|کس کے ذریعے جڑیں|الاتصال عبر
+Theirs to here|وہاں سے یہاں|من هناك إلى هنا
+Mine to there|یہاں سے وہاں|من هنا إلى هناك
+As a proxy|پراکسی کے طور پر|كوكيل
+Port on this computer|اس کمپیوٹر کا پورٹ|المنفذ على هذا الجهاز
+Port or address:port over there|وہاں کا پورٹ یا پتہ:پورٹ|المنفذ أو العنوان:المنفذ هناك
+Port over there|وہاں کا پورٹ|المنفذ هناك
+Port or address:port here|یہاں کا پورٹ یا پتہ:پورٹ|المنفذ أو العنوان:المنفذ هنا
+Set your browser's SOCKS proxy to 127.0.0.1 and this port.|براؤزر کی SOCKS پراکسی 127.0.0.1 اور یہ پورٹ رکھیں۔|اضبط وكيل SOCKS في متصفحك على 127.0.0.1 وهذا المنفذ.
+It works while its tab is open.|جب تک اس کا ٹیب کھلا ہے یہ چلتا ہے۔|يعمل ما دام لسانه مفتوحًا.
+These keep running when their tab or the whole window is closed, until you end them or turn the computer off.|یہ ٹیب یا پوری ونڈو بند ہونے پر بھی چلتے رہتے ہیں، جب تک آپ انہیں ختم نہ کریں یا کمپیوٹر بند نہ ہو۔|تستمر هذه بعد إغلاق لسانها أو النافذة كلها، حتى تنهيها أو تطفئ الجهاز.
+End the session "{}" and what runs in it?|سیشن "{}" اور اس میں چلتی چیزیں ختم کریں؟|هل تنهي الجلسة "{}" وما يعمل فيها؟
+New session|نیا سیشن|جلسة جديدة
+This page works with pacman, which isn't on this computer.|یہ صفحہ pacman کے ساتھ چلتا ہے، جو اس کمپیوٹر پر نہیں ہے۔|تعمل هذه الصفحة مع pacman وهو غير موجود على هذا الجهاز.
+Installing and removing happens in your terminal, where pacman lists every change and asks first.|انسٹال اور ہٹانا آپ کے ٹرمینل میں ہوتا ہے، جہاں pacman ہر تبدیلی دکھا کر پہلے پوچھتا ہے۔|يتم التثبيت والإزالة في طرفيتك حيث يعرض pacman كل تغيير ويسأل أولًا.
+Find|ڈھونڈیں|بحث
+Updates|اپ ڈیٹس|التحديثات
+Installed|انسٹال شدہ|المثبّتة
+Search packages|پیکجز تلاش کریں|البحث في الحزم
+No package with these words.|ان الفاظ کا کوئی پیکج نہیں۔|لا حزمة بهذه الكلمات.
+Install|انسٹال کریں|تثبيت
+Looking for updates...|اپ ڈیٹس دیکھی جا رہی ہیں...|جارٍ البحث عن تحديثات...
+The list needs checkupdates, from the package pacman-contrib. Updating works without it.|فہرست کے لیے پیکج pacman-contrib کا checkupdates چاہیے۔ اپ ڈیٹ اس کے بغیر بھی ہوتی ہے۔|تحتاج القائمة إلى checkupdates من الحزمة pacman-contrib. التحديث يعمل بدونها.
+Everything is up to date.|سب کچھ تازہ ترین ہے۔|كل شيء محدّث.
+{} updates|{} اپ ڈیٹس|{} تحديثًا
+Update everything|سب اپ ڈیٹ کریں|تحديث الكل
+Look again|پھر دیکھیں|البحث مجددًا
+Packages you chose yourself. The ones they brought along aren't listed.|پیکجز جو آپ نے خود چنے۔ جو ان کے ساتھ آئے وہ فہرست میں نہیں۔|حزم اخترتها بنفسك. ما جاء معها غير مدرج.
+Pacman asks before removing|ہٹانے سے پہلے pacman پوچھتا ہے|يسأل pacman قبل الإزالة
+Reading...|پڑھا جا رہا ہے...|جارٍ القراءة...
+System|سسٹم|النظام
+Kernel|کرنل|النواة
+Computer|کمپیوٹر|الجهاز
+Processor|پروسیسر|المعالج
+Memory|میموری|الذاكرة
+Graphics|گرافکس|الرسوميات
+Running for|چلتے ہوئے|مدة التشغيل
+Disks|ڈسکیں|الأقراص
+{} of {} used|{} / {} استعمال شدہ|{} من {} مستخدم
+Services|سروسز|الخدمات
+Search services|سروسز تلاش کریں|البحث في الخدمات
+None has failed. Search to find any other.|کوئی ناکام نہیں ہوئی۔ باقی کے لیے تلاش کریں۔|لم تفشل أي خدمة. ابحث لإيجاد غيرها.
+Firewall|فائر وال|الجدار الناري
+on|چالو|يعمل
+off|بند|متوقف
+Show rules|قواعد دکھائیں|عرض القواعد
+Turn on|چالو کریں|تشغيل الجدار
+Turn off|بند کر دیں|إيقاف الجدار
+Snapshots|اسنیپ شاٹس|اللقطات
+List|فہرست|القائمة الحالية
+Take one now|ابھی ایک لیں|التقاط واحدة الآن
+Errors since the computer started|کمپیوٹر شروع ہونے کے بعد کی خرابیاں|الأخطاء منذ بدء الجهاز
+Show the whole log|پورا لاگ دکھائیں|عرض السجل كاملًا
+Asking for help|مدد مانگنا|طلب المساعدة
+A support report is a text file about this computer and app. Names and passwords are taken out, and it goes nowhere by itself.|سپورٹ رپورٹ اس کمپیوٹر اور ایپ کے بارے میں ایک متن فائل ہے۔ نام اور پاس ورڈ نکال دیے جاتے ہیں، اور یہ خود کہیں نہیں جاتی۔|تقرير الدعم ملف نصي عن هذا الجهاز والتطبيق. تُحذف منه الأسماء وكلمات المرور ولا يُرسل تلقائيًا.
+Save a support report|سپورٹ رپورٹ محفوظ کریں|حفظ تقرير دعم
+Read again|پھر پڑھیں|القراءة مجددًا
+What does this command do?|یہ کمانڈ کیا کرتی ہے؟|ماذا يفعل هذا الأمر؟
+This one isn't in the built-in list. Its manual may help.|یہ اندرونی فہرست میں نہیں۔ اس کا مینول مدد کر سکتا ہے۔|ليس في القائمة المدمجة. قد يفيد دليله.
+Open its manual|اس کا مینول کھولیں|فتح دليله
+Puts it on the command line. Press Enter to run it.|اسے کمانڈ لائن پر رکھتا ہے۔ چلانے کے لیے Enter دبائیں۔|يضعه في سطر الأوامر. اضغط Enter لتشغيله.
+Looking around|اردگرد دیکھنا|إلقاء نظرة
+Which folder am I in?|میں کس فولڈر میں ہوں؟|في أي مجلد أنا؟
+What is in this folder?|اس فولڈر میں کیا ہے؟|ماذا يوجد في هذا المجلد؟
+Go into a folder|کسی فولڈر میں جائیں|الدخول إلى مجلد
+Go back out of it|واپس باہر آئیں|الخروج منه
+Files|فائلیں|الملفات
+Make a folder|فولڈر بنائیں|إنشاء مجلد
+Make a copy|نقل بنائیں|إنشاء نسخة
+Read a long file|لمبی فائل پڑھیں|قراءة ملف طويل
+Find a file by its name|نام سے فائل ڈھونڈیں|إيجاد ملف باسمه
+Finding things out|معلومات حاصل کرنا|معرفة المعلومات
+How full are the disks?|ڈسکیں کتنی بھری ہیں؟|ما مدى امتلاء الأقراص؟
+What makes the computer busy?|کمپیوٹر کو کیا مصروف رکھتا ہے؟|ما الذي يشغل الجهاز؟
+Which folders are biggest?|کون سے فولڈر سب سے بڑے ہیں؟|أي المجلدات أكبر؟
+How does a command work?|کمانڈ کیسے کام کرتی ہے؟|كيف يعمل أمر ما؟
+Good to know|جاننے کی باتیں|من المفيد معرفته
+Tab finishes a name you started typing.|Tab آپ کا شروع کیا ہوا نام پورا کرتا ہے۔|يكمل Tab الاسم الذي بدأت كتابته.
+The up arrow brings back earlier commands.|اوپر کا تیر پچھلی کمانڈز واپس لاتا ہے۔|يعيد السهم العلوي الأوامر السابقة.
+Ctrl+C stops a command that takes too long.|Ctrl+C زیادہ دیر لینے والی کمانڈ کو روکتا ہے۔|يوقف Ctrl+C الأمر الذي يطول.
+Commands that could destroy something ask before they run.|جو کمانڈز کچھ مٹا سکتی ہیں وہ چلنے سے پہلے پوچھتی ہیں۔|الأوامر التي قد تتلف شيئًا تسأل قبل تشغيلها.
+The assistant is off. It can use Ollama on this computer, or a server you choose in the settings.|معاون بند ہے۔ یہ اس کمپیوٹر پر Ollama یا ترتیبات میں چنا ہوا سرور استعمال کر سکتا ہے۔|المساعد متوقف. يمكنه استخدام Ollama على هذا الجهاز أو خادم تختاره في الإعدادات.
+It only suggests. Nothing it writes runs until you press Enter yourself.|یہ صرف مشورہ دیتا ہے۔ جب تک آپ خود Enter نہ دبائیں کچھ نہیں چلتا۔|يقترح فقط. لا يعمل شيء حتى تضغط Enter بنفسك.
+How do I...?|میں کیسے...؟|كيف...؟
+Send what the terminal shows, too|جو ٹرمینل میں نظر آ رہا ہے وہ بھی بھیجیں|إرسال ما تعرضه الطرفية أيضًا
+Passwords and keys it recognises are taken out first. Look over the screen for anything else private.|پہچانے گئے پاس ورڈ اور کیز پہلے نکال دی جاتی ہیں۔ باقی نجی چیزیں خود دیکھ لیں۔|تُحذف كلمات المرور والمفاتيح المعروفة أولًا. راجع الشاشة بحثًا عن أي شيء خاص آخر.
+Thinking...|سوچ رہا ہے...|يفكر...
+Choose a model in the settings first.|پہلے ترتیبات میں ماڈل چنیں۔|اختر نموذجًا في الإعدادات أولًا.
+No answer: {}|جواب نہیں ملا: {}|لا إجابة: {}
+Look|شکل|المظهر
+Shell|شیل|الصدفة
+Safety|حفاظت|الأمان
+More|مزید|المزيد
+Colours|رنگ|الألوان
+Same as Zohara|زوہارا جیسا|مثل زوهارا
+Put theme files from Konsole or kitty into the themes folder to use them here.|Konsole یا kitty کی تھیم فائلیں themes فولڈر میں رکھیں تو یہاں استعمال ہوں گی۔|ضع ملفات سمات Konsole أو kitty في مجلد themes لاستخدامها هنا.
+The desktop's font|ڈیسک ٹاپ کا فونٹ|خط سطح المكتب
+Size|سائز|الحجم
+Line height|سطر کی اونچائی|ارتفاع السطر
+How solid the background is|پس منظر کتنا ٹھوس ہو|مدى عتامة الخلفية
+Join and order Urdu and Arabic letters|اردو اور عربی حروف جوڑیں اور ترتیب دیں|وصل حروف العربية والأردية وترتيبها
+Cursor|کرسر|المؤشر
+Block|خانہ|كتلة
+Underline|نیچے لکیر|خط سفلي
+Bar|کھڑی لکیر|شريط
+Blinking|جھپکتا ہوا|وامض
+Line with the folder at the bottom|نیچے فولڈر والی سطر|سطر المجلد في الأسفل
+Row of keys for touch screens|ٹچ اسکرین کے لیے بٹنوں کی قطار|صف مفاتيح لشاشات اللمس
+No animations or blinking|حرکت یا جھپکنا نہ ہو|بلا حركة أو وميض
+The one of my account|میرے اکاؤنٹ والا|صدفة حسابي
+New tabs use it. Tabs that are open keep theirs.|نئے ٹیب اسے استعمال کریں گے۔ کھلے ٹیب ویسے ہی رہیں گے۔|تستخدمها الألسنة الجديدة. المفتوحة تبقى كما هي.
+Start in this folder|اس فولڈر سے شروع کریں|البدء في هذا المجلد
+Mark where each command begins and ends|ہر کمانڈ کے شروع اور آخر پر نشان لگائیں|تمييز بداية كل أمر ونهايته
+Works with Bash, Zsh and Fish. Your own setup files are read as usual and never changed.|Bash، Zsh اور Fish کے ساتھ چلتا ہے۔ آپ کی اپنی فائلیں ویسے ہی پڑھی جاتی ہیں اور کبھی بدلی نہیں جاتیں۔|يعمل مع Bash وZsh وFish. تُقرأ ملفات إعدادك كالمعتاد ولا تُغيّر أبدًا.
+Open the last tabs again|پچھلے ٹیب پھر کھولیں|إعادة فتح الألسنة الأخيرة
+Lines kept to scroll back to|پیچھے جانے کے لیے رکھی گئی سطریں|الأسطر المحفوظة للرجوع إليها
+Tell me when a long command ends|لمبی کمانڈ ختم ہونے پر بتائیں|أخبرني عند انتهاء أمر طويل
+Never|کبھی نہیں|أبدًا
+After 20 s|20 سیکنڈ بعد|بعد 20 ث
+After 1 min|1 منٹ بعد|بعد دقيقة
+After 5 min|5 منٹ بعد|بعد 5 دقائق
+After 2 min|2 منٹ بعد|بعد دقيقتين
+When a program rings the bell|جب کوئی پروگرام گھنٹی بجائے|عندما يرن جرس برنامج
+Nothing|کچھ نہیں|لا شيء يحدث
+Flash|چمک|وميض
+Sound|آواز|صوت
+Both|دونوں|كلاهما
+Ask before a command that|اس کمانڈ سے پہلے پوچھیں جو|اسأل قبل أمر
+could be risky at all|ذرا بھی خطرناک ہو سکتی ہو|قد يكون فيه أي خطر
+is a common mistake|عام غلطی ہو|يُعد خطأ شائعًا
+can destroy files|فائلیں مٹا سکتی ہو|قد يتلف ملفات
+can destroy a whole disk|پوری ڈسک مٹا سکتی ہو|قد يتلف قرصًا كاملًا
+Type "yes" for the most destructive ones|سب سے تباہ کن کے لیے "yes" لکھنا پڑے|كتابة "yes" لأشدها تدميرًا
+Clipboard|کلپ بورڈ|الحافظة
+Let programs copy to the clipboard|پروگراموں کو کلپ بورڈ میں نقل کرنے دیں|السماح للبرامج بالنسخ إلى الحافظة
+For vim, tmux or a shell on another computer. Programs can never read it.|vim، tmux یا دوسرے کمپیوٹر کے شیل کے لیے۔ پروگرام اسے کبھی پڑھ نہیں سکتے۔|لأجل vim أو tmux أو صدفة على جهاز آخر. لا يمكن للبرامج قراءتها أبدًا.
+Keep what I copy|جو نقل کروں وہ رہے|إبقاء ما أنسخه
+Clear after 30 s|30 سیکنڈ بعد صاف کریں|المسح بعد 30 ث
+History|ہسٹری|السجل المحفوظ
+Keep a history of my commands|میری کمانڈز کی ہسٹری رکھیں|الاحتفاظ بسجل أوامري
+Passwords and keys it recognises are left out. A command that starts with a space isn't kept.|پہچانے گئے پاس ورڈ اور کیز شامل نہیں ہوتیں۔ جو کمانڈ خالی جگہ سے شروع ہو وہ نہیں رکھی جاتی۔|تُستبعد كلمات المرور والمفاتيح المعروفة. لا يُحفظ أمر يبدأ بمسافة.
+Plugins|پلگ ان|الإضافات
+Load plugins|پلگ ان لوڈ کریں|تحميل الإضافات
+Only ones signed by a publisher you trust, from the plugins folder. Changes count from the next start.|صرف وہ جن پر آپ کے بھروسے کے ناشر کے دستخط ہوں، plugins فولڈر سے۔ تبدیلی اگلی بار سے۔|فقط الموقّعة من ناشر تثق به من مجلد plugins. تسري التغييرات من البدء التالي.
+Off|بند رکھیں|إيقاف المساعد
+Ollama|Ollama|Ollama
+Another server|کوئی اور سرور|خادم آخر
+Model|ماڈل|النموذج
+Variable with the key|کی والا ویری ایبل|المتغير الذي فيه المفتاح
+Works with llama.cpp, LM Studio and services that speak the same way. The key is read from this environment variable and never saved.|llama.cpp، LM Studio اور ویسی ہی سروسز کے ساتھ چلتا ہے۔ کی اس ویری ایبل سے پڑھی جاتی ہے اور کبھی محفوظ نہیں ہوتی۔|يعمل مع llama.cpp وLM Studio والخدمات المماثلة. يُقرأ المفتاح من هذا المتغير ولا يُحفظ أبدًا.
+Settings folder|ترتیبات کا فولڈر|مجلد الإعدادات
+Data folder|ڈیٹا کا فولڈر|مجلد البيانات
+Start over|نئے سرے سے|البدء من جديد
+Reset all settings|سب ترتیبات ری سیٹ کریں|إعادة ضبط كل الإعدادات
+Put every setting back to how it was at first?|ہر ترتیب کو شروع والی حالت پر لائیں؟|هل تعيد كل إعداد كما كان أول مرة؟
+If the terminal ever won't start properly, run: ut-gui --safe|اگر ٹرمینل کبھی ٹھیک سے نہ کھلے تو چلائیں: ut-gui --safe|إن لم تبدأ الطرفية كما يجب فشغّل: ut-gui --safe
+tab|ٹیب|لسان
+other computer|دوسرا کمپیوٹر|جهاز آخر
+workflow|ورک فلو کا نام|مسار عمل
+file|فائل|ملف
+earlier command|پچھلی کمانڈ|أمر سابق
+page|صفحہ|صفحة
+1,000|1,000|1,000
+10,000|10,000|10,000
+100,000|100,000|100,000

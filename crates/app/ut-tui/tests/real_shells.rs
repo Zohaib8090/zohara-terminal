@@ -170,6 +170,20 @@ fn completion_is_checked_with_what_the_shell_completed() {
 }
 
 #[test]
+fn a_command_put_together_out_of_order_is_checked() {
+    each_shell("order", |s| {
+        s.at_prompt();
+        s.keys(" -rf ./keep");
+        s.app.handle_key(Key::Char('a'), Modifiers::ctrl());
+        s.keys("rm");
+        s.enter();
+        s.wait("the question", |a| a.prompt.is_prompting());
+        s.keys("n");
+        s.at_prompt();
+    });
+}
+
+#[test]
 fn a_workflow_runs_its_steps_and_stops_at_a_risky_one() {
     each_shell("workflow", |s| {
         s.at_prompt();

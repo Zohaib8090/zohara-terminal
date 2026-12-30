@@ -80,6 +80,7 @@ pub fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
     std::fs::rename(&next, path)
 }
 
+#[allow(clippy::large_enum_variant)] // made once and taken apart at once
 pub enum Opened {
     Ready(Store),
     /// The file is encrypted: call [`Store::unlock`] with the passphrase.

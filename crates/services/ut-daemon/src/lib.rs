@@ -20,7 +20,8 @@
 //! command checking belongs to whatever composes a full command line
 //! upstream of this (a line editor, a shell wrapper) — a raw multiplexer
 //! pipe is not that layer, the same way `tmux` itself doesn't safety-check
-//! your keystrokes.
+//! your keystrokes. (Attached inside the app, the app's own check applies:
+//! it sees the keys before they reach the attach client.)
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -28,11 +29,25 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 use ut_safety::PrivilegeContext;
-use ut_session::Pane;
+use ut_session::{Pane, SpawnOptions};
+
+pub mod client;
+
+/// Lock without giving up on a mutex another thread panicked with: one
+/// broken connection must not take every other session down with it.
+trait Locked<T> {
+    fn locked(&self) -> MutexGuard<'_, T>;
+}
+
+impl<T> Locked<T> for Mutex<T> {
+    fn locked(&self) -> MutexGuard<'_, T> {
+        self.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionInfo {
@@ -92,12 +107,23 @@ impl Daemon {
     /// keeps pumping output into its terminal state) until [`Daemon::close`]
     /// is called, independent of any client being attached.
     pub fn create(&self, name: &str, cols: u16, rows: u16) -> Result<(), DaemonError> {
-        let mut sessions = self.sessions.lock().unwrap();
+        let shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into());
+        let env = vec![("TERM".to_string(), "xterm-256color".to_string()), ("COLORTERM".to_string(), "truecolor".to_string())];
+        self.create_with(name, cols, rows, &SpawnOptions { program: shell, env, ..Default::default() })
+    }
+
+    /// Like [`Daemon::create`], with the program to run.
+    pub fn create_with(&self, name: &str, cols: u16, rows: u16, options: &SpawnOptions) -> Result<(), DaemonError> {
+        let mut sessions = self.sessions.locked();
+        // A name whose program has ended is free again.
+        if sessions.get(name).is_some_and(|s| !s.alive.load(Ordering::SeqCst)) {
+            sessions.remove(name);
+        }
         if sessions.contains_key(name) {
             return Err(DaemonError::AlreadyExists(name.to_string()));
         }
 
-        let pane = Pane::spawn(0, cols, rows, None, PrivilegeContext::local_normal_user())?;
+        let pane = Pane::spawn_with(0, options, cols, rows, PrivilegeContext::local_normal_user())?;
         // Must be non-blocking: the reader thread below polls it while
         // holding the same Mutex a writer (attach's input forwarding)
         // needs — a blocking read would hold that lock indefinitely and
@@ -118,7 +144,7 @@ impl Daemon {
                     // duration of one syscall — never while waiting for data —
                     // leaving room for a writer (attach's input forwarding) to
                     // acquire it in between polls.
-                    let read = { pane.lock().unwrap().pump_output_captured(&mut buf).map(|opt| opt.map(<[u8]>::to_vec)) };
+                    let read = { pane.locked().pump_output_captured(&mut buf).map(|opt| opt.map(<[u8]>::to_vec)) };
                     match read {
                         Ok(Some(chunk)) if chunk.is_empty() => {
                             // A real Ok(0) from a non-blocking fd is true EOF.
@@ -126,7 +152,7 @@ impl Daemon {
                             break;
                         }
                         Ok(Some(chunk)) => {
-                            let mut subs = subscribers.lock().unwrap();
+                            let mut subs = subscribers.locked();
                             subs.retain(|(_, tx)| tx.send(chunk.clone()).is_ok());
                         }
                         Ok(None) => {
@@ -138,6 +164,8 @@ impl Daemon {
                         }
                     }
                 }
+                // Lets every attached client know there's nothing more.
+                subscribers.locked().clear();
             })
         };
 
@@ -159,44 +187,44 @@ impl Daemon {
     }
 
     pub fn list(&self) -> Vec<SessionInfo> {
-        let sessions = self.sessions.lock().unwrap();
+        let sessions = self.sessions.locked();
         sessions
             .values()
             .map(|s| SessionInfo {
-                name: s.name.lock().unwrap().clone(),
+                name: s.name.locked().clone(),
                 created_at: s.created_at,
                 alive: s.alive.load(Ordering::SeqCst),
-                cols: *s.cols.lock().unwrap(),
-                rows: *s.rows.lock().unwrap(),
+                cols: *s.cols.locked(),
+                rows: *s.rows.locked(),
             })
             .collect()
     }
 
     pub fn rename(&self, from: &str, to: &str) -> Result<(), DaemonError> {
-        let mut sessions = self.sessions.lock().unwrap();
+        let mut sessions = self.sessions.locked();
         if sessions.contains_key(to) {
             return Err(DaemonError::AlreadyExists(to.to_string()));
         }
         let session = sessions.remove(from).ok_or_else(|| DaemonError::NotFound(from.to_string()))?;
-        *session.name.lock().unwrap() = to.to_string();
+        *session.name.locked() = to.to_string();
         sessions.insert(to.to_string(), session);
         Ok(())
     }
 
     /// Close a session: hang up its shell and drop it from the registry.
     pub fn close(&self, name: &str) -> Result<(), DaemonError> {
-        let mut sessions = self.sessions.lock().unwrap();
+        let mut sessions = self.sessions.locked();
         let session = sessions.remove(name).ok_or_else(|| DaemonError::NotFound(name.to_string()))?;
-        session.pane.lock().unwrap().hangup();
+        session.pane.locked().hangup();
         Ok(())
     }
 
     pub fn resize(&self, name: &str, cols: u16, rows: u16) -> Result<(), DaemonError> {
-        let sessions = self.sessions.lock().unwrap();
+        let sessions = self.sessions.locked();
         let session = sessions.get(name).ok_or_else(|| DaemonError::NotFound(name.to_string()))?;
-        session.pane.lock().unwrap().resize(cols, rows)?;
-        *session.cols.lock().unwrap() = cols;
-        *session.rows.lock().unwrap() = rows;
+        session.pane.locked().resize(cols, rows)?;
+        *session.cols.locked() = cols;
+        *session.rows.locked() = rows;
         Ok(())
     }
 
@@ -206,26 +234,26 @@ impl Daemon {
     /// [`Daemon::detach`] with the returned subscription id when the
     /// client disconnects; the session itself keeps running.
     pub fn attach(&self, name: &str) -> Result<AttachHandle, DaemonError> {
-        let sessions = self.sessions.lock().unwrap();
+        let sessions = self.sessions.locked();
         let session = sessions.get(name).ok_or_else(|| DaemonError::NotFound(name.to_string()))?;
         if !session.alive.load(Ordering::SeqCst) {
             return Err(DaemonError::Dead(name.to_string()));
         }
 
-        let snapshot = session.pane.lock().unwrap().terminal.plain_text().join("\n");
+        let snapshot = session.pane.locked().terminal.plain_text().join("\n");
 
         let (tx, rx) = mpsc::channel();
-        let mut id_guard = session.next_subscriber_id.lock().unwrap();
+        let mut id_guard = session.next_subscriber_id.locked();
         let id = *id_guard;
         *id_guard += 1;
         drop(id_guard);
-        session.subscribers.lock().unwrap().push((id, tx));
+        session.subscribers.locked().push((id, tx));
 
         Ok(AttachHandle { subscriber_id: id, snapshot, receiver: rx, pane: Arc::clone(&session.pane), session: Arc::clone(session) })
     }
 
     pub fn detach(&self, handle: &AttachHandle) {
-        handle.session.subscribers.lock().unwrap().retain(|(id, _)| *id != handle.subscriber_id);
+        handle.session.subscribers.locked().retain(|(id, _)| *id != handle.subscriber_id);
     }
 }
 
@@ -241,7 +269,7 @@ pub struct AttachHandle {
 
 impl AttachHandle {
     pub fn write_input(&self, bytes: &[u8]) -> io::Result<()> {
-        self.pane.lock().unwrap().write_raw(bytes)
+        self.pane.locked().write_raw(bytes)
     }
 }
 
@@ -252,12 +280,28 @@ impl AttachHandle {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum Request {
-    Create { name: String, cols: u16, rows: u16 },
+    Create {
+        name: String,
+        cols: u16,
+        rows: u16,
+        /// The program to run; the login shell if there is none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        start: Option<Start>,
+    },
     List,
     Rename { from: String, to: String },
     Close { name: String },
     Resize { name: String, cols: u16, rows: u16 },
     Attach { name: String },
+}
+
+/// What a new session runs, and where.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct Start {
+    pub program: String,
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
+    pub folder: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -280,6 +324,11 @@ fn write_line(stream: &mut UnixStream, resp: &Response) -> io::Result<()> {
 pub fn serve(daemon: Arc<Daemon>, listener: UnixListener) -> io::Result<()> {
     for conn in listener.incoming() {
         let stream = conn?;
+        // The socket's folder already keeps others out; this is the second
+        // lock, since whoever talks to a session types into its shell.
+        if !client::same_user(&stream) {
+            continue;
+        }
         let daemon = Arc::clone(&daemon);
         thread::spawn(move || {
             let _ = handle_connection(daemon, stream);
@@ -311,7 +360,10 @@ fn handle_connection(daemon: Arc<Daemon>, stream: UnixStream) -> io::Result<()> 
 
 fn handle_control(daemon: &Daemon, request: Request) -> Response {
     let result = match request {
-        Request::Create { name, cols, rows } => daemon.create(&name, cols, rows),
+        Request::Create { name, cols, rows, start } => match start {
+            Some(s) => daemon.create_with(&name, cols, rows, &SpawnOptions { program: s.program, args: s.args, env: s.env, cwd: s.folder }),
+            None => daemon.create(&name, cols, rows),
+        },
         Request::List => return Response::Sessions { sessions: daemon.list() },
         Request::Rename { from, to } => daemon.rename(&from, &to),
         Request::Close { name } => daemon.close(&name),
@@ -339,21 +391,25 @@ fn handle_attach(daemon: &Daemon, name: &str, mut reader: BufReader<UnixStream>,
                     break;
                 }
             }
+            // The program ended, or the client is gone: end the reading
+            // side too, so the connection closes.
+            let _ = writer_stream.shutdown(std::net::Shutdown::Both);
         })
     };
 
     let mut buf = [0u8; 4096];
     loop {
-        let n = reader.read(&mut buf)?;
+        // An error is a client that went away: still unsubscribe it below.
+        let n = reader.read(&mut buf).unwrap_or(0);
         if n == 0 {
             break; // client detached
         }
-        if pane.lock().unwrap().write_raw(&buf[..n]).is_err() {
+        if pane.locked().write_raw(&buf[..n]).is_err() {
             break;
         }
     }
 
-    session.subscribers.lock().unwrap().retain(|(id, _)| *id != subscriber_id);
+    session.subscribers.locked().retain(|(id, _)| *id != subscriber_id);
     let _ = writer_thread.join();
     Ok(())
 }

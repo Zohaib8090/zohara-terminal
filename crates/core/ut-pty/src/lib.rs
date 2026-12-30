@@ -66,9 +66,19 @@ impl Pty {
     /// process's environment, and `cwd` as the starting directory.
     pub fn spawn(command: &str, args: &[&str], size: PtySize, cwd: Option<&str>, env: &[(&str, &str)]) -> io::Result<Self> {
         let winsize = size.to_winsize();
+        // One spawn at a time: a shell forked by another thread between
+        // `openpty` and marking the descriptors would inherit them and keep
+        // this terminal open after its own shell is gone.
+        static SPAWNING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _one_at_a_time = SPAWNING.lock().unwrap_or_else(|e| e.into_inner());
         let ends = openpty(Some(&winsize), None).map_err(io_err)?;
         let master = ends.master;
         let slave = ends.slave;
+        for fd in [master.as_raw_fd(), slave.as_raw_fd()] {
+            // SAFETY: a plain fcntl on descriptors we own. The child's
+            // copies as 0, 1 and 2 don't carry the flag.
+            unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
+        }
 
         // Prepare everything that allocates *before* forking, so the child
         // does as little as possible before exec.

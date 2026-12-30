@@ -2922,6 +2922,10 @@ version = "0.1.0"
 name = "ut-cli"
 version = "0.1.0"
 dependencies = [
+ "libc",
+ "serde_json",
+ "ut-daemon",
+ "ut-pty",
  "ut-safety",
 ]
 
@@ -2938,11 +2942,13 @@ dependencies = [
 name = "ut-daemon"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "serde",
  "serde_json",
  "thiserror 1.0.69",
  "ut-safety",
  "ut-session",
+ "ut-shell",
 ]
 
 [[package]]
@@ -2960,12 +2966,26 @@ dependencies = [
  "eframe",
  "egui",
  "image",
+ "libc",
+ "ut-bidi",
  "ut-config",
+ "ut-daemon",
  "ut-grid",
+ "ut-history",
  "ut-input",
+ "ut-links",
+ "ut-notify",
  "ut-palette",
+ "ut-plugin-ai",
+ "ut-plugin-package-manager",
+ "ut-plugin-ssh",
+ "ut-plugin-workflow",
  "ut-profile",
  "ut-safety",
+ "ut-search",
+ "ut-secrets",
+ "ut-shell",
+ "ut-system",
  "ut-theme",
  "ut-tui",
  "ut-ui",
@@ -3128,6 +3148,13 @@ dependencies = [
 [[package]]
 name = "ut-shell"
 version = "0.1.0"
+
+[[package]]
+name = "ut-system"
+version = "0.1.0"
+dependencies = [
+ "ut-secrets",
+]
 
 [[package]]
 name = "ut-theme"

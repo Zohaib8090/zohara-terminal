@@ -94,6 +94,11 @@ impl Pane {
         self.pty.foreground_pid()
     }
 
+    /// The terminal's descriptor, for waiting until there is output.
+    pub fn output_fd(&self) -> std::os::fd::RawFd {
+        self.pty.master_fd()
+    }
+
     pub fn shell_pid(&self) -> i32 {
         self.pty.pid()
     }

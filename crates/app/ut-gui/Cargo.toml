@@ -23,6 +23,20 @@ ut-config = { path = "../../core/ut-config" }
 ut-profile = { path = "../../services/ut-profile" }
 ut-theme = { path = "../../core/ut-theme" }
 ut-safety = { path = "../../core/ut-safety" }
+ut-bidi = { path = "../../core/ut-bidi" }
+ut-links = { path = "../../core/ut-links" }
+ut-search = { path = "../../services/ut-search" }
+ut-history = { path = "../../services/ut-history" }
+ut-secrets = { path = "../../services/ut-secrets" }
+ut-shell = { path = "../../services/ut-shell" }
+ut-system = { path = "../../services/ut-system" }
+ut-notify = { path = "../../services/ut-notify" }
+ut-daemon = { path = "../../services/ut-daemon" }
+ut-plugin-workflow = { path = "../../plugins/workflow" }
+ut-plugin-ssh = { path = "../../plugins/ssh" }
+ut-plugin-ai = { path = "../../plugins/ai" }
+ut-plugin-package-manager = { path = "../../plugins/package-manager" }
+libc = "0.2"
 eframe = { version = "0.29", default-features = false, features = ["glow", "default_fonts", "persistence"] }
 egui = "0.29"
 image = { version = "0.25", default-features = false, features = ["png"] }
