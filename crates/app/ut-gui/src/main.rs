@@ -2,7 +2,7 @@
 //! library (`ut_gui::window`).
 
 use std::path::PathBuf;
-use ut_gui::window::{Demo, GuiApp};
+use ut_gui::window::{Demo, GuiApp, Window};
 
 const HELP: &str = "Zohara Terminal
 
@@ -58,8 +58,8 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "Zohara Terminal",
         options,
-        Box::new(move |_| match GuiApp::new(Demo::new(steps, picture), safe, folder) {
-            Ok(app) => Ok(Box::new(app)),
+        Box::new(move |cc| match GuiApp::new(Demo::new(steps, picture), safe, folder) {
+            Ok(app) => Ok(Box::new(Window::new(app, &cc.egui_ctx))),
             Err(e) => {
                 eprintln!("Zohara Terminal could not start a shell: {e}\nTry: ut-gui --safe");
                 Err(e.into())

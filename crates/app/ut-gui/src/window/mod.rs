@@ -96,9 +96,7 @@ pub struct GuiApp {
     /// The folder's Git branch, looked up again when the folder changes or
     /// a command has ended.
     branch: Option<(String, Option<String>)>,
-    /// Descriptors the waiting thread watches for output.
-    watched: Arc<Mutex<Vec<i32>>>,
-    watching: bool,
+    last_frame: Instant,
     safe: bool,
     demo: Demo,
     frames: u32,
@@ -167,8 +165,7 @@ impl GuiApp {
             renaming: None,
             on_top: false,
             branch: None,
-            watched: Arc::default(),
-            watching: false,
+            last_frame: Instant::now(),
             safe,
             demo,
             frames: 0,
@@ -289,35 +286,8 @@ impl GuiApp {
         egui::FontId::monospace(self.settings.font_size)
     }
 
-    /// Wake the window as soon as a shell prints something, so it can rest
-    /// in between instead of drawing sixty times a second.
-    fn watch(&mut self, ctx: &egui::Context) {
-        let fds = self.app.output_fds();
-        *self.watched.lock().unwrap_or_else(|e| e.into_inner()) = fds;
-        if std::mem::replace(&mut self.watching, true) {
-            return;
-        }
-        let (watched, ctx) = (Arc::downgrade(&self.watched), ctx.clone());
-        std::thread::spawn(move || {
-            while let Some(shared) = watched.upgrade() {
-                let mut fds: Vec<libc::pollfd> =
-                    shared.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|&fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 }).collect();
-                drop(shared);
-                // SAFETY: `fds` is a valid array of that length. It only
-                // asks whether there is something to read; a descriptor
-                // closed meanwhile is reported as such and ignored.
-                let ready = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, 100) };
-                if ready > 0 {
-                    ctx.request_repaint();
-                    // Give the window time to read it, so this doesn't spin.
-                    std::thread::sleep(Duration::from_millis(6));
-                }
-            }
-        });
-    }
-
     fn take_events(&mut self, ctx: &egui::Context) {
-        let window_focused = ctx.input(|i| i.focused);
+        let window_focused = self.last_frame.elapsed() < UNSEEN && ctx.input(|i| i.focused);
         for event in self.app.take_events() {
             match event {
                 ut_tui::Event::CommandFinished { tab, block, .. } => {
@@ -462,7 +432,45 @@ fn tabs_file() -> PathBuf {
     desktop::data_dir().join("tabs.json")
 }
 
-impl eframe::App for GuiApp {
+/// The window as `eframe` sees it. The app itself is shared with the thread
+/// that waits for output: Wayland stops asking a minimized or covered window
+/// to draw, and its shells have to go on all the same.
+pub struct Window(Arc<Mutex<GuiApp>>);
+
+/// Without a frame for this long the window counts as unseen.
+const UNSEEN: Duration = Duration::from_millis(400);
+
+impl Window {
+    pub fn new(app: GuiApp, ctx: &egui::Context) -> Window {
+        let app = Arc::new(Mutex::new(app));
+        let (shared, ctx) = (Arc::downgrade(&app), ctx.clone());
+        std::thread::spawn(move || {
+            let locked = |app: &Arc<Mutex<GuiApp>>, work: &mut dyn FnMut(&mut GuiApp)| work(&mut app.lock().unwrap_or_else(|e| e.into_inner()));
+            let mut fds: Vec<libc::pollfd> = Vec::new();
+            loop {
+                // SAFETY: `fds` is a valid array of that length. It only
+                // asks whether there is something to read; a descriptor
+                // closed meanwhile is reported as such and ignored.
+                let ready = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, 100) } > 0;
+                if ready {
+                    ctx.request_repaint();
+                    // Give the window time to read it, so this doesn't spin.
+                    std::thread::sleep(Duration::from_millis(6));
+                }
+                let Some(app) = shared.upgrade() else { return };
+                locked(&app, &mut |gui| {
+                    if gui.last_frame.elapsed() > UNSEEN {
+                        gui.go_on_unseen(&ctx);
+                    }
+                    fds = gui.app.output_fds().into_iter().map(|fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 }).collect();
+                });
+            }
+        });
+        Window(app)
+    }
+}
+
+impl eframe::App for Window {
     /// The window's corners are round, so what's behind them has to show.
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         [0.0; 4]
@@ -474,6 +482,25 @@ impl eframe::App for GuiApp {
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).frame(ctx);
+    }
+}
+
+impl GuiApp {
+    /// What has to happen while nobody can see the window.
+    fn go_on_unseen(&mut self, ctx: &egui::Context) {
+        self.app.pump_all();
+        self.take_events(ctx);
+        if self.app.should_quit {
+            // The last shell has ended, and no frame is coming to close
+            // the window in the usual way.
+            self.save_tabs();
+            std::process::exit(0);
+        }
+    }
+
+    fn frame(&mut self, ctx: &egui::Context) {
+        self.last_frame = Instant::now();
         self.dress_terminals();
         self.app.pump_all();
         self.take_events(ctx);
@@ -525,7 +552,6 @@ impl eframe::App for GuiApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
-        self.watch(ctx);
         let wait = if self.demo.is_running() || self.app.is_waiting() {
             Duration::from_millis(12)
         } else if self.app.runner.as_ref().is_some_and(|r| !r.is_finished()) {
