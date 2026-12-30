@@ -2974,6 +2974,9 @@ dependencies = [
 [[package]]
 name = "ut-history"
 version = "0.1.0"
+dependencies = [
+ "ut-secrets",
+]
 
 [[package]]
 name = "ut-input"
@@ -3107,6 +3110,9 @@ dependencies = [
 [[package]]
 name = "ut-secrets"
 version = "0.1.0"
+dependencies = [
+ "ring",
+]
 
 [[package]]
 name = "ut-session"

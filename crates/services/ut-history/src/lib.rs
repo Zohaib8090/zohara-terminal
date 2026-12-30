@@ -2,10 +2,10 @@
 //!
 //! An in-memory, append-only log of commands with the metadata the spec's
 //! search filters need (directory, exit status, profile, timestamp) plus
-//! favorite/private flags and deduplication. Persistence (writing this to
-//! disk, encrypted-history support) is intentionally left to whatever owns
-//! the store's lifetime (`ut-profile`, or the app layer) — this crate is
-//! just the data structure and the query logic over it.
+//! favorite/private flags and deduplication. [`store`] keeps it on disk,
+//! with secrets taken out and, if the user wants, encrypted.
+
+pub mod store;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -98,6 +98,13 @@ impl History {
             i += 1;
             k
         });
+    }
+
+    /// Star or unstar every run of `command`.
+    pub fn set_favorite(&mut self, command: &str, favorite: bool) {
+        for e in self.entries.iter_mut().filter(|e| e.command == command) {
+            e.favorite = favorite;
+        }
     }
 
     pub fn clear_all(&mut self) {

@@ -7,3 +7,4 @@ repository.workspace = true
 description = "Finds and hides passwords and tokens in text"
 
 [dependencies]
+ring = "0.17"
