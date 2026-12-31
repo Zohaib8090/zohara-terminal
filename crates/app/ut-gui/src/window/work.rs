@@ -81,7 +81,7 @@ impl GuiApp {
             "duplicate-tab" => self.app.duplicate_tab(cols, rows),
             "rename-tab" => {
                 let i = self.app.active_tab_index();
-                self.renaming = Some((i, self.app.tab_titles().get(i).map(|x| x.0.clone()).unwrap_or_default()));
+                self.renaming = Some(super::bars::Renaming::new(i, self.app.tab_titles().get(i).map_or("", |x| &x.0)));
             }
             "next-tab" => self.app.next_tab(),
             "previous-tab" => self.app.prev_tab(),

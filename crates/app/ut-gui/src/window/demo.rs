@@ -2,8 +2,8 @@
 //! no screen: `scripts/screenshots.sh` uses this to take its pictures.
 //!
 //! A script is a list of steps: `type:TEXT` (and Enter), `keys:TEXT`,
-//! `do:ACTION` (an id from the menu or the palette), `wait:FRAMES`,
-//! `palette:TEXT`, `find:TEXT`, `size:WxH`, `click:X,Y`, `menu:X,Y`.
+//! `color:N` (the tab's), `do:ACTION` (an id from the menu or the palette), `wait:FRAMES`,
+//! `press:Ctrl+T` (a key press), `palette:TEXT`, `find:TEXT`, `size:WxH`, `click:X,Y`, `menu:X,Y`.
 
 use super::GuiApp;
 use std::collections::VecDeque;
@@ -65,6 +65,29 @@ impl GuiApp {
                     self.app.handle_key(Key::Enter, Modifiers::none());
                 }
             }
+            // A key press as the window gets it, such as "press:Ctrl+Plus".
+            "press" => {
+                let mut modifiers = egui::Modifiers::NONE;
+                let mut key = None;
+                for part in rest.split('+') {
+                    match part {
+                        "Ctrl" => modifiers.ctrl = true,
+                        "Shift" => modifiers.shift = true,
+                        "Alt" => modifiers.alt = true,
+                        name => key = egui::Key::from_name(name),
+                    }
+                }
+                modifiers.command = modifiers.ctrl;
+                if let Some(key) = key {
+                    let event = egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+                    ctx.input_mut(|i| {
+                        i.modifiers = modifiers;
+                        i.events.push(event.clone());
+                        i.raw.events.push(event);
+                    });
+                }
+            }
+            "color" => self.app.set_tab_color(self.app.active_tab_index(), rest.parse().ok()),
             "do" => self.act(ctx, rest),
             "wait" => self.demo.wait = rest.parse().unwrap_or(30),
             "palette" => {

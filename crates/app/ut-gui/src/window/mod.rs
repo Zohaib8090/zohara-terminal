@@ -103,7 +103,7 @@ pub struct GuiApp {
     pub(crate) pane_text: HashMap<u64, Rect>,
     pub(crate) panes_rect: Rect,
     sizes: HashMap<u64, (u16, u16)>,
-    pub(crate) renaming: Option<(usize, String)>,
+    pub(crate) renaming: Option<bars::Renaming>,
     pub(crate) on_top: bool,
     /// The folder's Git branch, looked up again when the folder changes or
     /// a command has ended.

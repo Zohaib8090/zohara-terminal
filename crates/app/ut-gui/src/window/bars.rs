@@ -16,6 +16,8 @@ use ut_tui::PromptState;
 
 const PLUS: f32 = 30.0;
 const MENU: f32 = 62.0;
+/// What a tab's colour takes beside its name.
+const COLOR_MARK: f32 = 11.0;
 
 /// What a click in the tab strip asks for, done after it's drawn.
 enum TabDo {
@@ -27,6 +29,23 @@ enum TabDo {
     Color(usize, Option<u8>),
     Duplicate(usize),
     CloseOthers(usize),
+}
+
+/// A tab's name being edited.
+pub(crate) struct Renaming {
+    pub tab: usize,
+    pub text: String,
+    before: String,
+}
+
+impl Renaming {
+    pub fn new(tab: usize, name: &str) -> Renaming {
+        Renaming { tab, text: name.to_string(), before: name.to_string() }
+    }
+
+    fn changed(&self) -> bool {
+        self.text.trim() != self.before.trim()
+    }
 }
 
 impl GuiApp {
@@ -59,8 +78,9 @@ impl GuiApp {
         let mut todo = None;
         let mut centers = Vec::new();
         for (i, (title, active)) in titles.iter().enumerate() {
-            let natural = ui.fonts(|fonts| fonts.layout_no_wrap(title.clone(), font.clone(), Color32::WHITE).size().x) + 44.0;
-            let width = natural.clamp(84.0, 210.0).min(share);
+            let natural = ui.fonts(|fonts| fonts.layout_no_wrap(title.clone(), font.clone(), Color32::WHITE).size().x) + 48.0 + if self.app.tab_color(i).is_some() { COLOR_MARK } else { 0.0 };
+            // As long as there's room no usual name is cut.
+            let width = natural.clamp(84.0, 340.0).min(share);
             // The open tab reaches down into the terminal and has its
             // colour: the sheet of paper that's on top.
             let rect = Rect::from_min_max(pos2(x, room.top() + 7.0), pos2(x + width, room.bottom()));
@@ -82,11 +102,11 @@ impl GuiApp {
             let mut left = rect.left() + 12.0;
             if let Some(color) = self.app.tab_color(i) {
                 p.rect_filled(Rect::from_center_size(pos2(left + 2.0, rect.center().y), vec2(4.0, 14.0)), 2.0, c32(self.theme.ansi[color as usize & 15]));
-                left += 11.0;
+                left += COLOR_MARK;
             }
             let show_close = (r.contains_pointer() || *active) && width > 70.0;
             let text_end = rect.right() - if show_close { 26.0 } else { 10.0 };
-            if self.renaming.as_ref().is_some_and(|(n, _)| *n == i) {
+            if self.renaming.as_ref().is_some_and(|r| r.tab == i) {
                 self.rename_field(ui, Rect::from_min_max(pos2(left - 4.0, rect.top() + 4.0), pos2(rect.right() - 6.0, rect.bottom() - 4.0)));
                 continue;
             }
@@ -94,6 +114,7 @@ impl GuiApp {
             let mut job = egui::text::LayoutJob::simple_singleline(title.clone(), font.clone(), color);
             job.wrap = egui::text::TextWrapping::truncate_at_width((text_end - left).max(8.0));
             let galley = ui.fonts(|fonts| fonts.layout_job(job));
+            let r = if galley.elided { r.on_hover_text(title.as_str()) } else { r };
             p.galley(pos2(left, rect.center().y - galley.size().y / 2.0), galley, color);
             if show_close {
                 let spot = Rect::from_center_size(pos2(rect.right() - 15.0, rect.center().y), vec2(18.0, 18.0));
@@ -151,7 +172,7 @@ impl GuiApp {
             Some(TabDo::Close(i)) => self.try_close_tab(i),
             Some(TabDo::Move(to)) => self.app.move_tab(to),
             Some(TabDo::New) => self.new_tab(),
-            Some(TabDo::Rename(i)) => self.renaming = Some((i, titles[i].0.clone())),
+            Some(TabDo::Rename(i)) => self.renaming = Some(Renaming::new(i, &titles[i].0)),
             Some(TabDo::Color(i, c)) => self.app.set_tab_color(i, c),
             Some(TabDo::Duplicate(i)) => {
                 self.app.select_tab(i);
@@ -207,16 +228,17 @@ impl GuiApp {
     }
 
     fn rename_field(&mut self, ui: &mut Ui, rect: Rect) {
-        let Some((i, text)) = &mut self.renaming else { return };
-        let r = ui.put(rect, egui::TextEdit::singleline(text).margin(vec2(4.0, 2.0)));
+        let Some(renaming) = &mut self.renaming else { return };
+        let r = ui.put(rect, egui::TextEdit::singleline(&mut renaming.text).margin(vec2(4.0, 2.0)));
+        let has_focus = ui.memory(|m| m.has_focus(r.id));
         let id = ui.id().with("rename-started");
         if !ui.data(|d| d.get_temp::<bool>(id).unwrap_or(false)) {
             ui.data_mut(|d| d.insert_temp(id, true));
             r.request_focus();
-        } else if r.lost_focus() || !r.has_focus() {
-            let (i, text) = (*i, text.clone());
-            if !ui.input(|input| input.key_pressed(egui::Key::Escape)) {
-                self.app.rename_tab(i, &text);
+        } else if r.lost_focus() || !has_focus {
+            // Left as it was, the tab goes on following its program.
+            if renaming.changed() && !ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+                self.app.rename_tab(renaming.tab, &renaming.text);
             }
             self.renaming = None;
             ui.data_mut(|d| d.remove::<bool>(id));
