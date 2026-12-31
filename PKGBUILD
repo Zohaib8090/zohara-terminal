@@ -35,6 +35,12 @@ options=('!lto')
 source=()
 sha256sums=()
 
+# GitHub's builds add the build time, e.g. 0.1.0.202612310500. Without it every
+# build has the same version, and pacman never offers the newer one.
+pkgver() {
+  echo "${_PKGVER:-0.1.0}"
+}
+
 build() {
   cd "$startdir"
   cargo build --release --workspace --locked

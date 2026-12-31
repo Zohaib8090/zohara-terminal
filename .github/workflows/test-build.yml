@@ -47,7 +47,8 @@ jobs:
 
       - name: Build the package with makepkg
         run: |
-          su builder -c "cd '$GITHUB_WORKSPACE' && makepkg --noconfirm --skippgpcheck"
+          version="$(sed -n 's/^pkgver=//p' PKGBUILD).$(date -u +%Y%m%d%H%M)"
+          su builder -c "cd '$GITHUB_WORKSPACE' && _PKGVER=$version makepkg --noconfirm --skippgpcheck"
 
       - name: Install it and check the binaries run
         run: |
