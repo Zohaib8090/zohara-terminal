@@ -143,7 +143,8 @@ pub struct Options {
     /// Where the first shell starts; later ones start where you are.
     pub folder: Option<String>,
     pub scrollback: usize,
-    pub threshold: Risk,
+    /// Ask before a command at least this risky; `None` never asks.
+    pub threshold: Option<Risk>,
     /// Make the most destructive commands need a typed "yes".
     pub type_to_confirm: bool,
     /// Where confirmed dangerous commands are noted down.
@@ -164,10 +165,11 @@ impl Options {
             scrollback: p.scrollback_lines.unwrap_or(10_000).min(1_000_000) as usize,
             // Anything unknown gets the usual level, never a laxer one.
             threshold: match p.warning_sensitivity.as_deref() {
-                Some("low") => Risk::Low,
-                Some("high") => Risk::High,
-                Some("critical") => Risk::Critical,
-                _ => Risk::Medium,
+                Some("never") => None,
+                Some("low") => Some(Risk::Low),
+                Some("high") => Some(Risk::High),
+                Some("critical") => Some(Risk::Critical),
+                _ => Some(Risk::Medium),
             },
             type_to_confirm: p.type_to_confirm.unwrap_or(true),
             audit_log: None,
@@ -182,7 +184,7 @@ impl Default for Options {
             env: Vec::new(),
             folder: None,
             scrollback: 10_000,
-            threshold: Risk::Medium,
+            threshold: Some(Risk::Medium),
             type_to_confirm: false,
             audit_log: None,
         }
@@ -993,7 +995,7 @@ impl App {
             return;
         }
         let panes = self.input_panes();
-        if panes.iter().any(|id| self.desynced_lines.contains(id)) {
+        if panes.iter().any(|id| self.desynced_lines.contains(id) && self.asks_in(*id)) {
             let readable = panes.iter().filter(|id| self.desynced_lines.contains(id)).all(|id| self.can_read_screen(*id));
             if readable {
                 self.waiting_enter = Some(WaitingEnter { pane: active, since: Instant::now(), keys: Vec::new() });
@@ -1003,6 +1005,11 @@ impl App {
             return;
         }
         self.check_and_submit(&panes);
+    }
+
+    /// Is what's typed into this pane checked at all?
+    fn asks_in(&self, id: u64) -> bool {
+        self.tab.panes().iter().any(|p| p.id == id && p.confirmation_threshold.is_some() && !process::takes_words(p.foreground_pid()))
     }
 
     /// Is there a line on screen the Enter check could read?
@@ -1031,7 +1038,7 @@ impl App {
     /// What Enter would run in a pane, and whether to ask first.
     fn risk_in(&self, id: u64) -> (Option<String>, Option<(String, Report)>) {
         let Some(pane) = self.tab.panes().iter().find(|p| p.id == id) else { return (None, None) };
-        let threshold = pane.confirmation_threshold;
+        let threshold = pane.confirmation_threshold.filter(|_| self.asks_in(id));
         let mut context = self.privilege.clone();
         let here = process::context(pane.foreground_pid());
         if here.is_remote || here.privilege != ut_safety::Privilege::Normal {
@@ -1039,7 +1046,7 @@ impl App {
         }
         let risky = |text: &str| {
             let report = ut_safety::analyze(text, &context);
-            report.highest_risk().is_some_and(|r| r >= threshold).then(|| (text.to_string(), report))
+            report.reaches(threshold).then(|| (text.to_string(), report))
         };
         if !self.desynced_lines.contains(&id) {
             let line = self.pending_lines.get(&id).cloned().unwrap_or_default();
@@ -1295,8 +1302,8 @@ impl App {
         let report = ut_safety::analyze_paste(&text.replace("\r\n", "\n"), &self.privilege);
         let hidden = report.paste_findings.iter().any(|f| f.category == "hidden-unicode" || f.category == "control-characters");
         let multi_line = clean.contains('\r');
-        let risky = report.highest_risk().is_some_and(|r| r >= threshold);
-        if hidden || (multi_line && (!bracketed || risky)) {
+        let risky = report.reaches(threshold.filter(|_| self.asks_in(id)));
+        if threshold.is_some() && (hidden || (multi_line && (!bracketed || risky))) {
             let mut summary: Vec<String> = Vec::new();
             if multi_line && !bracketed {
                 summary.push(format!("{} lines; each one runs as soon as it's pasted.", clean.matches('\r').count() + usize::from(!clean.ends_with('\r'))));
@@ -2100,15 +2107,15 @@ mod tests {
 
     /// The pane's `confirmation_threshold` — the profile-driven
     /// "warning sensitivity" knob — must actually be used, not a hardcoded
-    /// Medium in the gate. `sudo true` is a Medium `root-command` finding;
+    /// Medium in the gate. `sudo rm x` is a Medium `root-command` finding;
     /// at a Critical threshold it should pass without a prompt.
     #[test]
     fn pane_confirmation_threshold_is_respected() {
         let mut app = App::new(80, 24).unwrap();
         let id = app.active_pane_id().unwrap();
         let pane = app.tab.panes_mut().iter_mut().find(|p| p.id == id).unwrap();
-        pane.confirmation_threshold = Risk::Critical;
-        for c in "sudo true".chars() {
+        pane.confirmation_threshold = Some(Risk::Critical);
+        for c in "sudo rm x".chars() {
             app.handle_key(Key::Char(c), Modifiers::none());
         }
         app.handle_key(Key::Enter, Modifiers::none());
@@ -2118,7 +2125,7 @@ mod tests {
     /// End-to-end regression for the double-send bug: confirming used to
     /// re-send the whole line after the typed characters were already in
     /// the shell's buffer, so the shell received (and would have run)
-    /// `sudo truesudo true`. Only the Enter keystroke may go out.
+    /// `sudo rm xsudo rm x`. Only the Enter keystroke may go out.
     ///
     /// Hermetic proof: the pane runs `sh -c 'cat > FILE'` — whatever bytes
     /// actually reach the child end up verbatim in FILE, so the test
@@ -2132,7 +2139,7 @@ mod tests {
         let _ = std::fs::remove_file(&file);
         let script = format!("cat > {}", file.display());
         let mut app = App::new_with_command("/bin/sh", &["-c", &script], 80, 24).unwrap();
-        for c in "sudo true".chars() {
+        for c in "sudo rm x".chars() {
             app.handle_key(Key::Char(c), Modifiers::none());
         }
         app.handle_key(Key::Enter, Modifiers::none());
@@ -2155,7 +2162,7 @@ mod tests {
         }
         let contents = std::fs::read_to_string(&file).unwrap_or_default();
         let _ = std::fs::remove_file(&file);
-        assert_eq!(contents, "sudo true\n", "child must receive the line exactly once");
+        assert_eq!(contents, "sudo rm x\n", "child must receive the line exactly once");
     }
 
     // ---- Tabs ---------------------------------------------------------------
@@ -2238,6 +2245,25 @@ mod tests {
         app.handle_key(Key::Char('y'), Modifiers::none());
         assert_eq!(app.prompt, PromptState::Normal);
         assert!(app.desynced_lines.contains(&id));
+    }
+
+    #[test]
+    fn never_ask_means_no_question_of_any_kind() {
+        let mut app = App::new_with_command("/bin/cat", &[], 40, 10).unwrap();
+        app.apply_options(Options { threshold: None, type_to_confirm: true, ..Default::default() });
+        let id = app.active_pane_id().unwrap();
+        for text in ["rm -rf /", "ls\u{202E}gnp.exe", "rm -rf /\nls\n"] {
+            app.paste(text);
+            assert_eq!(app.prompt, PromptState::Normal, "pasting {text:?}");
+            app.handle_key(Key::Enter, Modifiers::none());
+            assert_eq!(app.prompt, PromptState::Normal, "Enter after {text:?}");
+        }
+        // Recalled lines, which the app can't follow, run at once too.
+        app.handle_key(Key::Up, Modifiers::none());
+        app.handle_key(Key::Enter, Modifiers::none());
+        assert!(app.prompt == PromptState::Normal && app.waiting_enter.is_none());
+        app.type_command_in(id, "dd if=/dev/zero of=/dev/sda", true).ok();
+        assert_eq!(app.prompt, PromptState::Normal);
     }
 
     #[test]
@@ -2497,7 +2523,7 @@ mod tests {
     fn the_settings_file_decides_the_shell_and_the_check() {
         let o = Options::from_profile(&Default::default());
         assert!(o.type_to_confirm && o.shell_setup.is_some() && o.shell.is_none());
-        assert_eq!((o.threshold, o.scrollback), (Risk::Medium, 10_000));
+        assert_eq!((o.threshold, o.scrollback), (Some(Risk::Medium), 10_000));
         let p = ut_config::Profile {
             shell: Some("/no/such/shell".into()),
             starting_directory: Some("~/work".into()),
@@ -2508,6 +2534,8 @@ mod tests {
         let o = Options::from_profile(&p);
         assert!(o.shell.is_none() && o.shell_setup.is_none());
         assert!(o.folder.unwrap().ends_with("/work"));
-        assert_eq!(o.threshold, Risk::Medium);
+        assert_eq!(o.threshold, Some(Risk::Medium), "a typo never turns the questions off");
+        let p = ut_config::Profile { warning_sensitivity: Some("never".into()), ..Default::default() };
+        assert_eq!(Options::from_profile(&p).threshold, None);
     }
 }

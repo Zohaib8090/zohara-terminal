@@ -296,10 +296,10 @@ fn a_tab_is_named_after_what_runs_in_it() {
             s.at_prompt();
             assert_eq!(title(&s.app), "work", "{}: at the prompt", s.name);
 
-            // `cat` sets no title.
+            // `cat` sets no title. (Fish may, for it: "cat ~/work".)
             s.keys("cat");
             s.enter();
-            s.wait("the name of cat", |a| title(a) == "cat");
+            s.wait("the name of cat", |a| title(a).starts_with("cat"));
             s.app.handle_key(Key::Char('d'), Modifiers { ctrl: true, ..Modifiers::none() });
             s.finished();
             s.at_prompt();
@@ -315,5 +315,55 @@ fn a_tab_is_named_after_what_runs_in_it() {
             assert_eq!(title(&s.app), "work", "{}: after a program with a title", s.name);
             s.run("cd ..");
         }
+    });
+}
+
+/// With the normal setting, everyday work is never questioned: recalling a
+/// line, completing one with Tab, updating with sudo, or telling an
+/// assistant about a dangerous command.
+#[test]
+fn everyday_work_is_not_questioned() {
+    each_shell("everyday", |s| {
+        std::fs::write(s.home.join("notes.txt"), "hello\n").unwrap();
+        s.run("cat notes.txt");
+        s.at_prompt();
+        s.app.handle_key(Key::Up, Modifiers::none());
+        s.enter();
+        assert!(s.finished().command.starts_with("cat notes"), "{}", s.name);
+        s.at_prompt();
+        s.keys("cat not");
+        s.app.handle_key(Key::Tab, Modifiers::none());
+        s.wait("completion", |a| a.tab.active_pane().unwrap().terminal.command_line().is_some_and(|l| l.contains("notes.txt")));
+        s.enter();
+        assert_eq!(s.finished().exit, Some(0), "{}", s.name);
+        assert_eq!(s.app.prompt, PromptState::Normal);
+
+        // An install guide with a few lines, pasted and run.
+        s.at_prompt();
+        s.app.paste("sudo --version >/dev/null\nsudo -V > /dev/null; echo installed\n");
+        assert_eq!(s.app.prompt, PromptState::Normal, "{}: pasting an install", s.name);
+        s.wait("the paste", |a| a.tab.active_pane().unwrap().terminal.lines().iter().any(|l| l.1.contains("echo installed")));
+        s.enter();
+        s.finished();
+        assert_eq!(s.app.prompt, PromptState::Normal, "{}: running it", s.name);
+
+        // Something named like an assistant that reads lines.
+        let claude = s.home.join("claude");
+        std::fs::copy("/bin/cat", &claude).unwrap();
+        s.at_prompt();
+        s.keys("./claude");
+        s.enter();
+        s.wait("claude", |a| a.tab_titles()[0].0.contains("claude") && a.running_in(a.active_pane_id().unwrap()).is_some());
+        s.keys("rm -rf is dangerous, change it");
+        s.enter();
+        assert_eq!(s.app.prompt, PromptState::Normal, "{}: words for an assistant", s.name);
+        s.app.handle_key(Key::Char('d'), Modifiers { ctrl: true, ..Modifiers::none() });
+        s.finished();
+        // The same line in the shell itself is still held back.
+        s.at_prompt();
+        s.keys("rm -rf is dangerous, change it");
+        s.enter();
+        s.wait("the question", |a| a.prompt.is_prompting());
+        s.keys("n");
     });
 }

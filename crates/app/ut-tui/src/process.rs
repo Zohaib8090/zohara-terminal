@@ -19,6 +19,13 @@ pub fn folder(pid: i32) -> Option<String> {
     std::fs::read_link(format!("/proc/{pid}/cwd")).ok().map(|p| p.to_string_lossy().into_owned())
 }
 
+/// Programs you write to in words: assistants and editors. What's typed
+/// there is no command, even when it reads like one.
+pub fn takes_words(pid: Option<i32>) -> bool {
+    const NAMES: [&str; 14] = ["claude", "codex", "gemini", "opencode", "aider", "goose", "vi", "vim", "nvim", "nano", "micro", "hx", "helix", "emacs"];
+    pid.and_then(name).is_some_and(|n| NAMES.contains(&n.as_str()))
+}
+
 fn is_root(pid: i32) -> bool {
     std::fs::read_to_string(format!("/proc/{pid}/status"))
         .ok()

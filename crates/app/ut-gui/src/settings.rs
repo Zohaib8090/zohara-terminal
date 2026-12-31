@@ -21,8 +21,8 @@ pub const CURSOR_SHAPES: [&str; 3] = ["block", "underline", "bar"];
 
 /// How the sensitivity levels are written in the file, in `Risk` order.
 /// The default (medium) confirms common footguns; critical only holds back
-/// the disk-destroyers.
-pub const SENSITIVITY_NAMES: [&str; 4] = ["low", "medium", "high", "critical"];
+/// the disk-destroyers, and never asks nothing at all.
+pub const SENSITIVITY_NAMES: [&str; 5] = ["low", "medium", "high", "critical", "never"];
 
 pub fn bell_style_index(style: BellStyle) -> usize {
     match style {
@@ -291,8 +291,10 @@ mod tests {
         let mut s = SettingsState::safe();
         for (i, risk) in [Risk::Low, Risk::Medium, Risk::High, Risk::Critical].into_iter().enumerate() {
             s.sensitivity = i;
-            assert_eq!(ut_tui::Options::from_profile(&s.to_profile()).threshold, risk);
+            assert_eq!(ut_tui::Options::from_profile(&s.to_profile()).threshold, Some(risk));
         }
+        s.sensitivity = 4;
+        assert_eq!(ut_tui::Options::from_profile(&s.to_profile()).threshold, None);
     }
 
     #[test]

@@ -154,7 +154,15 @@ fn safety(ui: &mut Ui, s: &mut SettingsState) -> bool {
             c = true;
         }
     }
-    c |= switch(ui, "Type \"yes\" for the most destructive ones", &mut s.type_to_confirm);
+    if ui.radio(s.sensitivity == 4, t("Never ask")).clicked() && s.sensitivity != 4 {
+        s.sensitivity = 4;
+        c = true;
+    }
+    if s.sensitivity == 4 {
+        note(ui, "Every command, paste and workflow step runs at once, also ones that delete everything.");
+    } else {
+        c |= switch(ui, "Type \"yes\" for the most destructive ones", &mut s.type_to_confirm);
+    }
     section(ui, "Clipboard");
     c |= switch(ui, "Let programs copy to the clipboard", &mut s.allow_clipboard_write);
     note(ui, "For vim, tmux or a shell on another computer. Programs can never read it.");

@@ -13,8 +13,9 @@
 use ut_safety::{analyze, PrivilegeContext, Report, Risk};
 
 /// The part of a whole screen line (prompt and all) that `ut-safety` finds
-/// risky at `threshold` or above, with its report.
-pub fn suspicious_part(line: &str, privilege: &PrivilegeContext, threshold: Risk) -> Option<(String, Report)> {
+/// risky at `threshold` or above, with its report. `None` finds nothing.
+pub fn suspicious_part(line: &str, privilege: &PrivilegeContext, threshold: Option<Risk>) -> Option<(String, Report)> {
+    let threshold = threshold?;
     let mut starts = vec![0];
     let mut previous_space = false;
     for (i, c) in line.char_indices() {
@@ -43,7 +44,7 @@ mod tests {
     use super::*;
 
     fn check(line: &str) -> Option<String> {
-        suspicious_part(line, &PrivilegeContext::local_normal_user(), Risk::Medium).map(|(p, _)| p)
+        suspicious_part(line, &PrivilegeContext::local_normal_user(), Some(Risk::Medium)).map(|(p, _)| p)
     }
 
     #[test]

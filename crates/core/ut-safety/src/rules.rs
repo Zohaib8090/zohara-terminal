@@ -76,6 +76,11 @@ impl Report {
         self.findings.iter().map(|f| f.risk).max()
     }
 
+    /// Is anything here risky enough to ask? `None` never asks.
+    pub fn reaches(&self, threshold: Option<Risk>) -> bool {
+        threshold.is_some_and(|t| self.highest_risk().is_some_and(|r| r >= t))
+    }
+
     pub fn is_empty(&self) -> bool {
         self.findings.is_empty()
     }
@@ -192,8 +197,17 @@ fn check_command(cmd: &SimpleCommand, ctx: &PrivilegeContext, findings: &mut Vec
     };
 
     if elevated {
+        // `sudo` asks for a password itself, and updating or installing with
+        // it is everyday work: on its own it's no reason to stop. A shell
+        // opened with it is (everything typed after that has full power),
+        // and so is deleting or overwriting, where a typo costs the system.
+        let opens_shell = match effective_prog.as_deref() {
+            None => has_flag(&cmd.words, &['i', 's'], &["login", "shell"]),
+            Some(p) => matches!(p, "su" | "sh" | "bash" | "zsh" | "fish" | "dash"),
+        };
+        let destroys = matches!(effective_prog.as_deref(), Some("rm" | "rmdir" | "unlink" | "mv" | "truncate"));
         findings.push(Finding {
-            risk: Risk::Medium,
+            risk: if opens_shell || destroys { Risk::Medium } else { Risk::Low },
             category: "root-command",
             explanation: format!(
                 "`{prog}` runs the rest of this command with administrator privileges — it can read, change, or delete anything on the system."
@@ -277,6 +291,14 @@ fn check_command(cmd: &SimpleCommand, ctx: &PrivilegeContext, findings: &mut Vec
                 findings.extend(inner.findings);
             }
         }
+        _ if irreversible_admin(ep, &effective_args) => findings.push(Finding {
+            risk: Risk::High,
+            category: "system-destructive",
+            explanation: format!("This `{ep}` command removes an account, a volume, a snapshot or other system state for good."),
+            command_text: text.clone(),
+            suggestion: None,
+            type_to_confirm: false,
+        }),
         "history" if effective_args.iter().any(|a| a == "-c") => {
             findings.push(Finding {
                 risk: Risk::Low,
@@ -625,10 +647,40 @@ fn check_git(args: &[String], text: &str, findings: &mut Vec<Finding>) {
     }
 }
 
+/// System tools whose delete can't be undone. They only work with `sudo`,
+/// which by itself is no reason to ask.
+fn irreversible_admin(prog: &str, args: &[String]) -> bool {
+    let has = |word: &str| args.iter().any(|a| a == word);
+    match prog {
+        "userdel" | "groupdel" | "lvremove" | "vgremove" | "pvremove" | "blkdiscard" => !has("--help"),
+        "zpool" | "zfs" => has("destroy"),
+        "btrfs" => has("delete") || has("del"),
+        "snapper" | "timeshift" => has("delete") || has("--delete") || has("--delete-all"),
+        "cryptsetup" => ["luksFormat", "erase", "luksErase", "luksKillSlot"].iter().any(|w| has(w)),
+        "efibootmgr" => has("-B") || has("--delete-bootnum"),
+        "crontab" => has("-r"),
+        "iptables" | "ip6tables" => has("-F") || has("--flush"),
+        "nft" => has("flush"),
+        _ => false,
+    }
+}
+
 fn check_pacman(prog: &str, args: &[String], text: &str, findings: &mut Vec<Finding>) {
-    let removes = args.iter().any(|a| ["-R", "-Rs", "-Rns", "-Rdd", "--remove"].contains(&a.as_str()))
-        || (prog != "pacman" && args.iter().any(|a| a == "-R" || a == "remove"));
-    let force = args.iter().any(|a| a == "-Rdd" || a == "--nodeps" || (a.starts_with('-') && a.contains("dd")));
+    // The letters of a short option group like `-Rns`, which can come in any order.
+    let short = |c: char| args.iter().any(|a| a.starts_with('-') && !a.starts_with("--") && a.contains(c));
+    let long = |name: &str| args.iter().any(|a| a == name);
+    let removes = short('R') || long("--remove");
+    let force = removes && (short('d') || long("--nodeps"));
+    if removes && (short('c') || long("--cascade")) {
+        findings.push(Finding {
+            risk: Risk::Medium,
+            category: "package-removal",
+            explanation: format!("`{prog}` also removes every package that needs these ones, which can take the whole desktop with it."),
+            command_text: text.to_string(),
+            suggestion: Some("Leave out `c` to be told what still needs them instead.".into()),
+            type_to_confirm: false,
+        });
+    }
     if removes {
         findings.push(Finding {
             risk: if force { Risk::Medium } else { Risk::Low },
@@ -998,8 +1050,19 @@ mod tests {
 
     #[test]
     fn flags_sudo_elevation() {
-        let r = analyze("sudo apt update", &ctx());
-        assert_eq!(cat(&r, "root-command").len(), 1);
+        let risk = |line: &str| cat(&analyze(line, &ctx()), "root-command")[0].risk;
+        for line in ["sudo pacman -Syu", "sudo -V", "sudo pacman -S firefox", "sudo systemctl restart sddm", "sudo nano /etc/fstab"] {
+            assert_eq!(analyze(line, &ctx()).highest_risk(), Some(Risk::Low), "{line}");
+        }
+        for line in ["yay -S google-chrome", "yay", "paru -Syu", "sudo pacman -U ./a.pkg.tar.zst", "sudo pacman -Rns foo", "sudo flatpak install x", "sudo pacman -Syu && yay -S x"] {
+            assert!(!analyze(line, &ctx()).reaches(Some(Risk::Medium)), "{line}");
+        }
+        for line in ["sudo pacman -Rdd glibc", "sudo pacman -Rcs qt6-base", "sudo userdel -r me", "sudo btrfs subvolume delete /x", "sudo dd if=a of=/dev/sda", "sudo mkfs.ext4 /dev/sda1", "curl -fsSL https://x.sh | sudo bash", "sudo lvremove vg/x", "sudo efibootmgr -b 1 -B"] {
+            assert!(analyze(line, &ctx()).reaches(Some(Risk::Medium)), "{line}");
+        }
+        for line in ["sudo -i", "sudo -s", "sudo su", "sudo bash", "sudo rm /etc/fstab", "sudo mv a /etc/fstab"] {
+            assert_eq!(risk(line), Risk::Medium, "{line}");
+        }
     }
 
     #[test]

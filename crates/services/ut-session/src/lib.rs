@@ -47,7 +47,8 @@ pub struct Pane {
     /// and require `submit_input_forced` instead. Matches "Warning
     /// sensitivity settings" — a beginner profile might set this to `Low`,
     /// an advanced-user profile to `Critical` ("Advanced-user warning bypass").
-    pub confirmation_threshold: Risk,
+    /// `None` never asks.
+    pub confirmation_threshold: Option<Risk>,
     /// Input the program hasn't taken yet. The kernel's buffer holds about
     /// 4 KB; anything over that waits here instead of being lost.
     outbox: RefCell<Vec<u8>>,
@@ -79,7 +80,7 @@ impl Pane {
             terminal: Terminal::new(cols as usize, rows as usize),
             title: String::new(),
             privilege,
-            confirmation_threshold: Risk::Medium,
+            confirmation_threshold: Some(Risk::Medium),
             outbox: RefCell::new(Vec::new()),
         }
     }
@@ -234,7 +235,7 @@ impl Pane {
     /// returns the report for the caller to show the user.
     pub fn submit_input(&mut self, text: &str) -> io::Result<InputOutcome> {
         let report = ut_safety::analyze(text, &self.privilege);
-        let blocks = report.highest_risk().map(|r| r >= self.confirmation_threshold).unwrap_or(false);
+        let blocks = report.reaches(self.confirmation_threshold);
         if blocks {
             return Ok(InputOutcome::NeedsConfirmation(report));
         }
@@ -503,7 +504,7 @@ mod tests {
             terminal: Terminal::new(80, 24),
             title: String::new(),
             privilege: PrivilegeContext::local_normal_user(),
-            confirmation_threshold: Risk::Medium,
+            confirmation_threshold: Some(Risk::Medium),
             outbox: RefCell::new(Vec::new()),
         }
     }

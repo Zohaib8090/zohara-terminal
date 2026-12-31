@@ -34,6 +34,15 @@ impl PasteReport {
         !self.paste_findings.is_empty() || !self.command_findings.is_empty()
     }
 
+    /// Worth a question before it goes to a shell that takes a paste as text
+    /// and runs nothing before Enter? How many lines it has then doesn't
+    /// count. `None` never asks.
+    pub fn reaches(&self, threshold: Option<Risk>) -> bool {
+        let found = self.paste_findings.iter().filter(|f| f.category != "multiple-commands").map(|f| f.risk);
+        let highest = found.chain(self.command_findings.iter().filter(|f| f.category != "multiple-commands").map(|f| f.risk)).max();
+        threshold.is_some_and(|t| highest.is_some_and(|r| r >= t))
+    }
+
     pub fn highest_risk(&self) -> Option<Risk> {
         self.paste_findings
             .iter()
@@ -86,7 +95,8 @@ pub fn analyze_paste(text: &str, ctx: &PrivilegeContext) -> PasteReport {
 
     if script.commands().any(|c| c.words.first().map(|w| w == "sudo").unwrap_or(false)) {
         paste_findings.push(PasteFinding {
-            risk: Risk::Medium,
+            // What it runs is judged by itself; see "root-command".
+            risk: Risk::Low,
             category: "sudo-in-paste",
             explanation: "This paste runs a command with `sudo`, granting it administrator privileges.".into(),
         });

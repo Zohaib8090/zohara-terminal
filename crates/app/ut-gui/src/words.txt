@@ -339,6 +339,8 @@ could be risky at all|ذرا بھی خطرناک ہو سکتی ہو|قد يكو�
 is a common mistake|عام غلطی ہو|يُعد خطأ شائعًا
 can destroy files|فائلیں مٹا سکتی ہو|قد يتلف ملفات
 can destroy a whole disk|پوری ڈسک مٹا سکتی ہو|قد يتلف قرصًا كاملًا
+Never ask|کبھی نہ پوچھیں|لا تسأل أبدًا
+Every command, paste and workflow step runs at once, also ones that delete everything.|ہر کمانڈ، پیسٹ اور ورک فلو کا قدم فوراً چلتا ہے، وہ بھی جو سب کچھ مٹا دے۔|كل أمر ولصق وخطوة تعمل فورًا، حتى ما يحذف كل شيء.
 Type "yes" for the most destructive ones|سب سے تباہ کن کے لیے "yes" لکھنا پڑے|كتابة "yes" لأشدها تدميرًا
 Clipboard|کلپ بورڈ|الحافظة
 Let programs copy to the clipboard|پروگراموں کو کلپ بورڈ میں نقل کرنے دیں|السماح للبرامج بالنسخ إلى الحافظة

@@ -47,7 +47,7 @@ pub struct Profile {
     /// How readily destructive-command confirmations fire, as a kebab-case
     /// `ut_safety::Risk` name ("low", "medium", "high", "critical").
     /// "medium" (the default) confirms common footguns; "critical" only
-    /// the disk-destroyers; "low" almost everything.
+    /// the disk-destroyers; "low" almost everything. "never" asks nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warning_sensitivity: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
