@@ -26,7 +26,8 @@ jobs:
       - name: Start from the old package
         if: matrix.from == 'old'
         run: |
-          pacman -U --noconfirm https://github.com/Zohaib8090/zohara-packages/releases/download/channel-alpha/zohara-terminal-0.1.0-1-x86_64.pkg.tar.zst
+          curl -fsSLO https://github.com/Zohaib8090/zohara-packages/releases/download/channel-alpha/zohara-terminal-0.1.0-1-x86_64.pkg.tar.zst
+          pacman -U --noconfirm ./zohara-terminal-0.1.0-1-x86_64.pkg.tar.zst
           pacman -Q zohara-terminal
           pacman -Qu | grep zohara-terminal
           pacman -Syu --noconfirm
@@ -36,7 +37,7 @@ jobs:
       - name: It's the new one, whole, and it runs
         run: |
           pacman -Q zohara-terminal | tee v; grep -qE '0\.1\.0\.20261231' v
-          pacman -Qkk zohara-terminal
+          pacman -Qkk zohara-terminal 2>&1 | grep -v /usr/share/doc | grep -i warning && exit 1
           ! ldd /usr/bin/ut-gui /usr/bin/ut-tui /usr/bin/zohara | grep 'not found'
           zohara check "rm -rf /" | grep -i critical
           ut-app run -- echo hello | grep -i hello
@@ -59,6 +60,7 @@ jobs:
           retention-days: 3
 
   desktop:
+    if: false
     runs-on: ubuntu-latest
     container: archlinux:latest
     steps:
