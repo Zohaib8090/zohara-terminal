@@ -1,0 +1,59 @@
+name: Install from alpha
+
+# Installs Zohara Terminal from the alpha channel on a clean Arch system, once
+# as a new install and once as an update from the old package. Publishes nothing.
+on:
+  push:
+    branches: [test-alpha-install]
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    strategy:
+      fail-fast: false
+      matrix:
+        from: [nothing, old]
+    steps:
+      - name: Use the alpha channel, as a laptop on alpha does
+        run: |
+          printf '\n[zohara-alpha]\nSigLevel = Optional TrustAll\nServer = https://github.com/Zohaib8090/zohara-packages/releases/download/channel-alpha\n' >> /etc/pacman.conf
+          pacman -Syu --noconfirm
+          pacman -Sl zohara-alpha | grep terminal
+      - name: Start from the old package
+        if: matrix.from == 'old'
+        run: |
+          pacman -U --noconfirm https://github.com/Zohaib8090/zohara-packages/releases/download/channel-alpha/zohara-terminal-0.1.0-1-x86_64.pkg.tar.zst
+          pacman -Q zohara-terminal
+          pacman -Qu | grep zohara-terminal
+          pacman -Syu --noconfirm
+      - name: Install it new
+        if: matrix.from == 'nothing'
+        run: pacman -S --noconfirm zohara-terminal
+      - name: It's the new one, whole, and it runs
+        run: |
+          pacman -Q zohara-terminal | tee v; grep -qE '0\.1\.0\.20261231' v
+          pacman -Qkk zohara-terminal
+          ! ldd /usr/bin/ut-gui /usr/bin/ut-tui /usr/bin/zohara | grep 'not found'
+          zohara check "rm -rf /" | grep -i critical
+          ut-app run -- echo hello | grep -i hello
+          cat /usr/share/applications/zohara-terminal.desktop
+      - name: The window opens
+        run: |
+          pacman -S --noconfirm --needed xorg-server-xvfb imagemagick xorg-xwininfo xdotool ttf-dejavu
+          Xvfb :9 -screen 0 1200x800x24 & sleep 2
+          export DISPLAY=:9 LIBGL_ALWAYS_SOFTWARE=1 XDG_RUNTIME_DIR=/tmp SHELL=/bin/bash LANG=C.UTF-8
+          ut-gui > gui.log 2>&1 & pid=$!
+          sleep 12; cat gui.log; kill -0 $pid
+          xwininfo -root -tree | grep -i terminal
+          xdotool type 'echo installed from alpha'; xdotool key Return; sleep 3
+          import -window root shot.png; kill -0 $pid
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: window-${{ matrix.from }}
+          path: shot.png
+          retention-days: 3
