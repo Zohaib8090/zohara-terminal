@@ -349,7 +349,8 @@ fn everyday_work_is_not_questioned() {
 
         // Something named like an assistant that reads lines.
         let claude = s.home.join("claude");
-        std::fs::copy("/bin/cat", &claude).unwrap();
+        std::fs::write(&claude, "#!/bin/sh\nwhile read -r line; do :; done\n").unwrap();
+        std::fs::set_permissions(&claude, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         s.at_prompt();
         s.keys("./claude");
         s.enter();
