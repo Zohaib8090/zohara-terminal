@@ -52,6 +52,7 @@ jobs:
           xwininfo -root -tree | grep -i terminal
           xdotool type 'echo installed from alpha'; xdotool key Return; sleep 3
           import -window root shot.png; kill -0 $pid
+          magick shot.png -quality 80 /tmp/x.jpg; echo BEGIN shot; base64 -w 4000 /tmp/x.jpg; echo END
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -95,6 +96,7 @@ jobs:
           S
           for s in 1 1.25; do setpriv --reuid t --regid t --clear-groups xvfb-run -a -s "-screen 0 1920x1080x24" bash /go.sh $s || true; done
           tail -n 25 /pics/log-*.txt; ls -l /pics
+          for f in /pics/typed-*.png; do magick $f -resize 1440x -quality 80 /tmp/x.jpg; echo "BEGIN $(basename $f .png)"; base64 -w 4000 /tmp/x.jpg; echo "END"; done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
