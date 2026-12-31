@@ -56,7 +56,7 @@ impl GuiApp {
     /// The cell at `pos` in a pane (the row can be outside while dragging).
     fn cell_at(&self, pane: u64, pos: Pos2) -> Option<(usize, isize)> {
         let rect = self.pane_text.get(&pane)?;
-        let cell = self.cell.max(Vec2::splat(1.0));
+        let cell = self.pane_cell.get(&pane)?.max(Vec2::splat(1.0));
         Some((((pos.x - rect.min.x) / cell.x).floor().max(0.0) as usize, ((pos.y - rect.min.y) / cell.y).floor() as isize))
     }
 
@@ -162,13 +162,13 @@ impl GuiApp {
                 self.mouse.wheel += match unit {
                     egui::MouseWheelUnit::Line => delta.y,
                     egui::MouseWheelUnit::Page => delta.y * 3.0,
-                    egui::MouseWheelUnit::Point => delta.y / (self.cell.y.max(1.0) * ut_tui::WHEEL_LINES as f32),
+                    egui::MouseWheelUnit::Point => delta.y / (self.pane_cell.get(&pane).map_or(1.0, |c| c.y.max(1.0)) * ut_tui::WHEEL_LINES as f32),
                 };
                 while self.mouse.wheel.abs() >= 1.0 {
                     let up = self.mouse.wheel > 0.0;
                     self.mouse.wheel -= self.mouse.wheel.signum();
                     if modifiers.ctrl {
-                        self.text_size(if up { 1.0 } else { -1.0 });
+                        self.zoom_pane(pane, Some(if up { 1.0 } else { -1.0 }));
                     } else {
                         self.mouse_to(pane, pos, if up { MouseKind::WheelUp } else { MouseKind::WheelDown }, mods(ctx), 1);
                     }
@@ -309,15 +309,18 @@ impl GuiApp {
         let several = rects.len() > 1;
         let blink_on = self.settings.reduced_motion || self.demo.is_running() || (ui.input(|i| i.time) / 0.53) as i64 % 2 == 0;
         self.pane_text.clear();
+        self.pane_cell.clear();
         for (pane, r) in &rects {
+            let cell = self.measure(&ctx, *pane);
+            self.pane_cell.insert(*pane, cell);
             let outer = Rect::from_min_size(area.min + vec2(r.x, r.y), vec2(r.w, r.h));
             let mut inner = Rect::from_min_max(outer.min + vec2(GUTTER, PAD.y), outer.max - vec2(PAD.x + 6.0, PAD.y));
-            let cols = (inner.width() / self.cell.x.max(1.0)).floor().max(4.0) as u16;
-            let rows = (inner.height() / self.cell.y.max(1.0)).floor().max(2.0) as u16;
-            inner.set_width(f32::from(cols) * self.cell.x);
-            inner.set_height(f32::from(rows) * self.cell.y);
+            let cols = (inner.width() / cell.x.max(1.0)).floor().max(4.0) as u16;
+            let rows = (inner.height() / cell.y.max(1.0)).floor().max(2.0) as u16;
+            inner.set_width(f32::from(cols) * cell.x);
+            inner.set_height(f32::from(rows) * cell.y);
             self.pane_text.insert(*pane, inner);
-            if self.cell != Vec2::ZERO && self.sizes.get(pane) != Some(&(cols, rows)) {
+            if cell != Vec2::ZERO && self.sizes.get(pane) != Some(&(cols, rows)) {
                 if let Some(p) = self.app.tab.panes_mut().iter_mut().find(|p| p.id == *pane) {
                     let _ = p.resize(cols, rows);
                 }
@@ -378,12 +381,14 @@ impl GuiApp {
         let ctrl = ctx.input(|i| i.modifiers.ctrl);
         let hover = ctx.input(|i| i.pointer.hover_pos()).filter(|p| inner.contains(*p));
         let link = hover.filter(|_| ctrl).and_then(|p| self.link_at(pane, p)).map(|(_, row, a, b)| (row, a, b));
+        let cell = self.pane_cell.get(&pane).copied().unwrap_or(Vec2::splat(1.0)).max(Vec2::splat(1.0));
+        let font = egui::FontId::monospace(self.size_of(pane));
         let Some(terminal) = self.app.grid_for(pane) else { return };
         let painter = ui.painter().with_clip_rect(outer);
         let look = Look {
             theme: &self.theme,
-            font: self.font(),
-            cell: self.cell,
+            font: font.clone(),
+            cell,
             focused: has_keyboard,
             blink_on,
             reorder: self.settings.right_to_left,
@@ -398,14 +403,14 @@ impl GuiApp {
 
         // What an input method is still putting together, at the cursor.
         if let Some((col, row)) = terminal.view_cursor().filter(|_| active) {
-            let at = inner.min + vec2(col as f32 * self.cell.x, row as f32 * self.cell.y);
-            let spot = Rect::from_min_size(at, self.cell);
+            let at = inner.min + vec2(col as f32 * cell.x, row as f32 * cell.y);
+            let spot = Rect::from_min_size(at, cell);
             if has_keyboard {
                 ctx.output_mut(|o| o.ime = Some(egui::output::IMEOutput { rect: inner, cursor_rect: spot }));
             }
             if !self.keys.composing.is_empty() {
                 let text = ut_bidi::display(&self.keys.composing, false);
-                let galley = painter.layout_no_wrap(text, self.font(), c32(self.theme.foreground));
+                let galley = painter.layout_no_wrap(text, font, c32(self.theme.foreground));
                 let r = Rect::from_min_size(at, galley.size());
                 painter.rect_filled(r, 0.0, c32(self.theme.raised()));
                 painter.galley(at, galley, Color32::WHITE);
@@ -436,10 +441,10 @@ impl GuiApp {
             .collect();
         let ended = self.app.ended(pane).cloned();
         for (row, block, color) in marks {
-            let middle = pos2(outer.left() + GUTTER / 2.0, inner.top() + (row as f32 + 0.5) * self.cell.y);
-            let spot = Rect::from_center_size(middle, vec2(GUTTER, self.cell.y));
+            let middle = pos2(outer.left() + GUTTER / 2.0, inner.top() + (row as f32 + 0.5) * cell.y);
+            let spot = Rect::from_center_size(middle, vec2(GUTTER, cell.y));
             let r = ui.interact(spot, ui.id().with(("mark", pane, block)), Sense::click());
-            let h = self.cell.y * if r.hovered() { 0.4 } else { 0.28 };
+            let h = cell.y * if r.hovered() { 0.4 } else { 0.28 };
             ui.painter().vline(middle.x, middle.y - h..=middle.y + h, Stroke::new(if r.hovered() { 3.0_f32 } else { 2.0 }, color));
             let popup = ui.id().with(("block-menu", pane, block));
             if r.clicked() {

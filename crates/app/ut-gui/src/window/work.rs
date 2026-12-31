@@ -126,11 +126,14 @@ impl GuiApp {
             "next-command" => self.app.jump_to_command(false),
             "save-text" => self.save_output(None, Format::Text),
             "save-html" => self.save_output(None, Format::Html),
-            "larger" => self.text_size(1.0),
-            "smaller" => self.text_size(-1.0),
-            "normal-size" => {
-                self.settings.font_size = 15.0;
-                self.text_size(0.0);
+            "larger" | "smaller" | "normal-size" => {
+                if let Some(pane) = self.app.active_pane_id() {
+                    self.zoom_pane(pane, match id {
+                        "larger" => Some(1.0),
+                        "smaller" => Some(-1.0),
+                        _ => None,
+                    });
+                }
             }
             "full-screen" => {
                 let on = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
@@ -155,12 +158,6 @@ impl GuiApp {
     fn keep_on_top(&mut self, ctx: &egui::Context, on: bool) {
         self.on_top = on;
         ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(if on { egui::WindowLevel::AlwaysOnTop } else { egui::WindowLevel::Normal }));
-    }
-
-    pub(crate) fn text_size(&mut self, by: f32) {
-        self.settings.font_size = (self.settings.font_size + by).clamp(6.0, 48.0);
-        self.apply_settings();
-        self.save_settings();
     }
 
     fn save_settings(&mut self) {

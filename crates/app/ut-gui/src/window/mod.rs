@@ -27,6 +27,9 @@ use ut_history::store::{Opened, Store};
 use ut_theme::Theme;
 use ut_tui::{App, Options};
 
+const MIN_TEXT: f32 = 6.0;
+const MAX_TEXT: f32 = 48.0;
+
 /// The one thing that has the keyboard when no text field does.
 pub(crate) fn terminal_id() -> egui::Id {
     egui::Id::new("terminal")
@@ -68,7 +71,16 @@ pub struct GuiApp {
     /// What the look was last set up for; set up again when it differs.
     styled: Option<(Theme, bool)>,
     fonts_for: Option<String>,
-    pub(crate) cell: Vec2,
+    fonts_ready: bool,
+    measured_at: f32,
+    /// How many points a terminal's text is larger or smaller than the size
+    /// in the settings, by pane. A step and not a size, so a changed
+    /// setting still moves every terminal.
+    zoom: HashMap<u64, f32>,
+    /// Measured cells by text size (in tenths), and those of the last frame
+    /// by pane.
+    cells: HashMap<u32, Vec2>,
+    pub(crate) pane_cell: HashMap<u64, Vec2>,
     pub(crate) button_side: ut_theme::desktop::ButtonSide,
     desktop_read: Instant,
 
@@ -142,7 +154,11 @@ impl GuiApp {
             theme: ut_theme::desktop::zohara_theme(),
             styled: None,
             fonts_for: None,
-            cell: Vec2::ZERO,
+            fonts_ready: false,
+            measured_at: 0.0,
+            zoom: HashMap::new(),
+            cells: HashMap::new(),
+            pane_cell: HashMap::new(),
             button_side: ut_theme::desktop::button_side(),
             desktop_read: Instant::now(),
             sheet: None,
@@ -233,7 +249,7 @@ impl GuiApp {
         let mut options = options(&self.settings, self.safe);
         options.folder = options.folder.or(folder);
         self.app.apply_options(options);
-        self.cell = Vec2::ZERO;
+        self.cells.clear();
         if self.settings.keep_history && self.app.history.is_none() && !self.history_locked || !self.settings.keep_history {
             self.open_history();
         }
@@ -267,23 +283,50 @@ impl GuiApp {
             look::install_fonts(ctx, own);
             self.fonts_for = Some(self.settings.font_family.clone());
             // The fonts are there from the next frame on.
-            self.cell = Vec2::ZERO;
+            self.fonts_ready = false;
             ctx.request_repaint();
-        } else if self.cell == Vec2::ZERO {
-            let font = egui::FontId::monospace(self.settings.font_size);
-            let ppp = ctx.pixels_per_point();
-            self.cell = ctx.fonts(|fonts| {
-                // Over a hundred letters: one glyph's own width can be a
-                // hair off the step between letters.
-                let wide = fonts.layout_no_wrap("M".repeat(100), font.clone(), egui::Color32::WHITE).size().x / 100.0;
-                let high = fonts.row_height(&font) * self.settings.line_spacing;
-                egui::vec2(wide.max(1.0), ((high * ppp).round() / ppp).max(1.0))
-            });
+        } else if !std::mem::replace(&mut self.fonts_ready, true) || self.measured_at != ctx.pixels_per_point() {
+            self.measured_at = ctx.pixels_per_point();
+            self.cells.clear();
         }
     }
 
-    pub(crate) fn font(&self) -> egui::FontId {
-        egui::FontId::monospace(self.settings.font_size)
+    /// The text size of one terminal.
+    pub(crate) fn size_of(&self, pane: u64) -> f32 {
+        (self.settings.font_size + self.zoom.get(&pane).copied().unwrap_or(0.0)).clamp(MIN_TEXT, MAX_TEXT)
+    }
+
+    /// Make one terminal's text larger or smaller; `None` takes it back to
+    /// the size in the settings.
+    pub(crate) fn zoom_pane(&mut self, pane: u64, by: Option<f32>) {
+        match by {
+            Some(by) => {
+                let size = (self.size_of(pane) + by).clamp(MIN_TEXT, MAX_TEXT);
+                self.zoom.insert(pane, size - self.settings.font_size);
+            }
+            None => drop(self.zoom.remove(&pane)),
+        }
+        self.say(f("Text size {}", &[&format!("{}", self.size_of(pane))]));
+    }
+
+    /// One letter's room in a terminal; zero until the fonts are there.
+    pub(crate) fn measure(&mut self, ctx: &egui::Context, pane: u64) -> Vec2 {
+        if !self.fonts_ready {
+            return Vec2::ZERO;
+        }
+        let size = self.size_of(pane);
+        let spacing = self.settings.line_spacing;
+        *self.cells.entry((size * 10.0).round() as u32).or_insert_with(|| {
+            let font = egui::FontId::monospace(size);
+            let ppp = ctx.pixels_per_point();
+            ctx.fonts(|fonts| {
+                // Over a hundred letters: one glyph's own width can be a
+                // hair off the step between letters.
+                let wide = fonts.layout_no_wrap("M".repeat(100), font.clone(), egui::Color32::WHITE).size().x / 100.0;
+                let high = fonts.row_height(&font) * spacing;
+                egui::vec2(wide.max(1.0), ((high * ppp).round() / ppp).max(1.0))
+            })
+        })
     }
 
     fn take_events(&mut self, ctx: &egui::Context) {
@@ -442,6 +485,9 @@ const UNSEEN: Duration = Duration::from_millis(400);
 
 impl Window {
     pub fn new(app: GuiApp, ctx: &egui::Context) -> Window {
+        // egui's own Ctrl+Plus would scale the menus and buttons too; here
+        // those keys are for the text of one terminal.
+        ctx.options_mut(|o| o.zoom_with_keyboard = false);
         let app = Arc::new(Mutex::new(app));
         let (shared, ctx) = (Arc::downgrade(&app), ctx.clone());
         std::thread::spawn(move || {
