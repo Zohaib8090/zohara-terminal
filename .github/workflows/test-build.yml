@@ -17,6 +17,7 @@ on:
       - terminal-basics
       - terminal-complete
       - edit-shortcuts
+      - terminal-icon
       - fewer-questions
       - 'test-*'
   workflow_dispatch: {}

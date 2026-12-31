@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Zohara Terminal app icon: three tiles of the Zohara logo stand as the
+  prompt's ">", and its bright tile is the cursor. Flat fills only, like
+  Zohara Settings' icon.
+
+  Installed as /usr/share/icons/hicolor/scalable/apps/zohara-terminal.svg.
+  The window's own copy, crates/app/ut-gui/assets/icon.png, is this file
+  drawn at 128 pixels. The Store's catalogue takes the icon from this path,
+  so don't move it.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <rect x="16" y="16" width="224" height="224" rx="56" fill="#33415a"/>
+  <g transform="translate(92 122) rotate(45)" fill="#e8ecf1">
+    <rect x="-61" y="-61" width="58" height="58" rx="8"/>
+    <rect x="3" y="-61" width="58" height="58" rx="8"/>
+    <rect x="3" y="3" width="58" height="58" rx="8"/>
+  </g>
+  <rect x="146" y="165" width="64" height="30" rx="8" fill="#5fd4d4"/>
+</svg>

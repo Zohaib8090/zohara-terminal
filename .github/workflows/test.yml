@@ -10,6 +10,7 @@ on:
       - main
       - terminal-complete
       - edit-shortcuts
+      - terminal-icon
       - fewer-questions
       - 'test-*'
   pull_request: {}

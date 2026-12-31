@@ -57,6 +57,8 @@ package() {
 
   install -Dm644 packaging/zohara-terminal.desktop \
     "$pkgdir/usr/share/applications/zohara-terminal.desktop"
+  install -Dm644 data/icons/scalable/apps/zohara-terminal.svg \
+    "$pkgdir/usr/share/icons/hicolor/scalable/apps/zohara-terminal.svg"
 
   install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
   install -Dm644 docs/SPEC.md "$pkgdir/usr/share/doc/$pkgname/SPEC.md"
