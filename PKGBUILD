@@ -19,7 +19,7 @@ pkgdesc="Zohara's terminal: tabs, split panes, saved history and a check before 
 arch=('x86_64' 'aarch64')
 url="https://github.com/Zohaib8090/zohara-terminal"
 license=('MIT')
-depends=('gcc-libs' 'openssl' 'libxkbcommon' 'libxcb' 'libx11' 'mesa')
+depends=('gcc-libs' 'openssl' 'wayland' 'libxkbcommon' 'libxcb' 'libx11' 'libxcursor' 'libxi' 'libxrandr' 'mesa')
 optdepends=(
   'openssh: SSH connections from the servers page'
   'libnotify: a notification when a long command ends'

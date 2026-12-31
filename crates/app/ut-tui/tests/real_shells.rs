@@ -276,3 +276,44 @@ fn a_program_that_fails_stays_to_be_read_and_restarts() {
     assert!(app.ended(id).is_none(), "Enter starts it again");
     app.handle_key(Key::Char('x'), Modifiers::none());
 }
+
+/// The tab says what runs in it: the program's own title, else its name, and
+/// the folder again when it ends. Arch's own Bash setup sets a title with the
+/// user, computer and folder at each prompt, which must not hide the program.
+#[test]
+fn a_tab_is_named_after_what_runs_in_it() {
+    each_shell("titles", |s| {
+        let title = |a: &App| a.tab_titles()[0].0.clone();
+        for setup in ["", "PROMPT_COMMAND+=('printf \"\\033]0;me@pc:~\\007\"')"] {
+            if s.name != "bash" && !setup.is_empty() {
+                continue;
+            }
+            if !setup.is_empty() {
+                s.run(setup);
+                s.run("true");
+            }
+            s.run("mkdir -p work; cd work");
+            s.at_prompt();
+            assert_eq!(title(&s.app), "work", "{}: at the prompt", s.name);
+
+            // `cat` sets no title.
+            s.keys("cat");
+            s.enter();
+            s.wait("the name of cat", |a| title(a) == "cat");
+            s.app.handle_key(Key::Char('d'), Modifiers { ctrl: true, ..Modifiers::none() });
+            s.finished();
+            s.at_prompt();
+            assert_eq!(title(&s.app), "work", "{}: after cat", s.name);
+
+            // One that names itself, the way Claude Code does, and leaves its name behind.
+            s.keys("sh -c 'printf \"\\033]0;Claude Code\\007\"; read x'");
+            s.enter();
+            s.wait("the program's own title", |a| title(a) == "Claude Code");
+            s.enter();
+            s.finished();
+            s.at_prompt();
+            assert_eq!(title(&s.app), "work", "{}: after a program with a title", s.name);
+            s.run("cd ..");
+        }
+    });
+}

@@ -28,7 +28,7 @@ jobs:
       - name: Install base-devel, rust, and every PKGBUILD dependency
         run: |
           pacman -Syu --noconfirm --needed base-devel git rust \
-            gcc-libs openssl libxkbcommon libxcb libx11 mesa pkgconf
+            gcc-libs openssl libxkbcommon libxcb libx11 libxcursor libxi libxrandr wayland mesa pkgconf
           # Every depends()/makedepends() in PKGBUILD is now already
           # installed system-wide, so makepkg below needs no --syncdeps
           # (and therefore no root/sudo access for the unprivileged

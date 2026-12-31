@@ -945,7 +945,10 @@ impl Terminal {
     fn osc_dispatch(&mut self, osc: &ut_ansi::OscEvent) {
         match osc.kind() {
             Some("0") | Some("2") => {
-                if let Some(text) = osc.field(0) {
+                // At the prompt it's the shell's own setup talking (Arch's Bash
+                // names the user and computer there, in every tab alike). The
+                // folder says more, so only a running program names the tab.
+                if let Some(text) = osc.field(0).filter(|_| self.blocks.state != ShellState::Prompt) {
                     self.title = text;
                 }
             }
@@ -1006,6 +1009,7 @@ impl Terminal {
             }
             Some("B") => self.input_start = Some((self.primary.lines_pushed() + row as u64, self.cursor_col)),
             Some("C") => {
+                self.title.clear();
                 let on_screen = self.command_line();
                 let directory = self.reported_cwd.clone();
                 if let Some(id) = self.blocks.start(on_screen, directory) {
@@ -1013,7 +1017,10 @@ impl Terminal {
                 }
                 self.input_start = None;
             }
-            Some("D") => self.blocks.finish(osc.field(1).and_then(|s| s.parse().ok())),
+            Some("D") => {
+                self.title.clear();
+                self.blocks.finish(osc.field(1).and_then(|s| s.parse().ok()));
+            }
             _ => {}
         }
     }
