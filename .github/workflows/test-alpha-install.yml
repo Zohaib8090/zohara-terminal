@@ -44,7 +44,7 @@ jobs:
           cat /usr/share/applications/zohara-terminal.desktop
       - name: The window opens
         run: |
-          pacman -S --noconfirm --needed xorg-server-xvfb imagemagick xorg-xwininfo xdotool ttf-dejavu
+          pacman -S --noconfirm --needed xorg-server-xvfb imagemagick xorg-xwininfo xdotool ttf-dejavu libxcursor libxi libxrandr
           Xvfb :9 -screen 0 1200x800x24 & sleep 2
           export DISPLAY=:9 LIBGL_ALWAYS_SOFTWARE=1 XDG_RUNTIME_DIR=/tmp SHELL=/bin/bash LANG=C.UTF-8
           ut-gui > gui.log 2>&1 & pid=$!
@@ -60,7 +60,6 @@ jobs:
           retention-days: 3
 
   desktop:
-    if: false
     runs-on: ubuntu-latest
     container: archlinux:latest
     steps:
@@ -79,7 +78,7 @@ jobs:
         run: |
           mkdir -p /desk && cd /desk && [ -d src ] || git clone -q https://github.com/Zohaib8090/zohara-desktop /desk/src
           cd /desk/src && git checkout -q 537a15ca165d9bfd11376fa8dd69c40c63ee67ed && cd compositor
-          CARGO_TARGET_DIR=/desk/target cargo build --release --locked --features nested --bin zohara-session
+          CARGO_TARGET_DIR=/desk/target cargo build --release --locked --features nested,drm --bin zohara-session
       - name: The Terminal in it, at 1x and 1.25x
         run: |
           useradd -m t; mkdir -p /pics; chmod 777 /pics
