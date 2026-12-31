@@ -44,7 +44,7 @@ jobs:
           cat /usr/share/applications/zohara-terminal.desktop
       - name: The window opens
         run: |
-          pacman -S --noconfirm --needed xorg-server-xvfb imagemagick xorg-xwininfo xdotool ttf-dejavu libxcursor libxi libxrandr
+          pacman -S --noconfirm --needed xorg-server-xvfb imagemagick xorg-xwininfo xdotool ttf-dejavu libxcursor libxi libxrandr libxkbcommon-x11
           Xvfb :9 -screen 0 1200x800x24 & sleep 2
           export DISPLAY=:9 LIBGL_ALWAYS_SOFTWARE=1 XDG_RUNTIME_DIR=/tmp SHELL=/bin/bash LANG=C.UTF-8
           ut-gui > gui.log 2>&1 & pid=$!
@@ -66,7 +66,7 @@ jobs:
       - run: |
           printf '\n[zohara-alpha]\nSigLevel = Optional TrustAll\nServer = https://github.com/Zohaib8090/zohara-packages/releases/download/channel-alpha\n' >> /etc/pacman.conf
           pacman -Syu --noconfirm --needed base-devel git rust pkgconf libinput libxkbcommon libglvnd mesa seatd wayland pam \
-            xorg-server-xvfb xorg-xauth imagemagick xdotool libxcursor libxi libxrandr dbus ttf-dejavu noto-fonts zohara-terminal
+            xorg-server-xvfb xorg-xauth imagemagick xdotool libxcursor libxi libxrandr libxkbcommon-x11 dbus ttf-dejavu noto-fonts zohara-terminal
       - uses: actions/cache@v4
         with:
           path: |
