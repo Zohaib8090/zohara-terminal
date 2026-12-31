@@ -69,6 +69,11 @@ pub fn t(en: &str) -> String {
 
 /// Like [`t`], with `{}` filled in, in order.
 pub fn f(en: &str, values: &[&str]) -> String {
+    shown(&filled(en, values))
+}
+
+/// The same, not yet in drawing order: for `widgets::paragraph`.
+pub fn filled(en: &str, values: &[&str]) -> String {
     let mut out = String::new();
     let mut values = values.iter();
     for (i, part) in raw(en).split("{}").enumerate() {
@@ -77,7 +82,7 @@ pub fn f(en: &str, values: &[&str]) -> String {
         }
         out.push_str(part);
     }
-    shown(&out)
+    out
 }
 
 #[cfg(test)]
@@ -87,7 +92,7 @@ mod tests {
     /// Every text given to a function that translates.
     fn used(folder: &std::path::Path, pages: &std::path::Path, out: &mut Vec<String>) {
         // The functions whose first text argument is translated.
-        let calls = ["t(", "f(", "raw(", "section(ui, ", "note(ui, ", "action(ui, ", "button(ui, ", "main_button(ui, ", "switch(ui, ", "field(ui, ", "slider(ui, ", "optional(ui, ", "pair(ui, "];
+        let calls = ["t(", "f(", "raw(", "filled(", "section(ui, ", "note(ui, ", "action(ui, ", "button(ui, ", "main_button(ui, ", "switch(ui, ", "field(ui, ", "slider(ui, ", "optional(ui, ", "pair(ui, "];
         for entry in std::fs::read_dir(folder).unwrap().flatten() {
             let path = entry.path();
             if path.is_dir() {
@@ -141,9 +146,8 @@ mod tests {
             texts.push(name.to_string());
         }
         texts.extend(crate::pages::Page::ALL.iter().map(|p| p.name().to_string()));
-        for (group, keys) in crate::pages::keys::KEYS {
-            texts.push(group.to_string());
-            texts.extend(keys.iter().map(|k| k.0.to_string()));
+        for (group, _, name) in ut_input::shortcuts::ACTIONS {
+            texts.extend([group.to_string(), name.to_string()]);
         }
         texts.extend(crate::window::action_names());
         texts.sort();

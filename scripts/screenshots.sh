@@ -53,6 +53,9 @@ shot workflows "do:page-workflows"
 shot ssh "do:page-ssh"
 shot system "do:page-system" "wait:120"
 shot learn "do:page-learn"
+shot welcome "welcome:" "wait:20"
+shot sizes "do:split-right" "wait:10" "press:Ctrl+Plus" "press:Ctrl+Plus" "type:ls -la"
+shot keys "do:page-keys" "wait:20"
 settings 'theme = "zohara-light"'
 shot settings "type:ls -la" "do:page-settings"
 settings 'language = "ur"'

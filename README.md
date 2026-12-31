@@ -149,13 +149,23 @@ cargo run -p ut-gui   # the same, in a real native OS window (eframe/egui). Same
 | Type into every pane, keep nothing typed here | Ctrl+B then `s`, Ctrl+B then `P` |
 | Send a literal Ctrl+B, quit | Ctrl+B twice, Ctrl+B then `q` |
 | Scroll back / forward | Shift+PageUp / Shift+PageDown, or the mouse wheel |
-| Copy the selection | Ctrl+Shift+C, or Ctrl+C while text is selected (otherwise Ctrl+C sends ^C) |
-| Paste | Ctrl+Shift+V in the desktop window; in the TUI, the host terminal's own paste shortcut |
+| Copy the selection | Ctrl+Shift+C; in the Windows style also Ctrl+C while text is selected |
+| Paste | Ctrl+Shift+V in the desktop window (in the Windows style also Ctrl+V); in the TUI, the host terminal's own paste shortcut |
 
 In the desktop window, Ctrl+Shift with a letter does the same without the
 prefix: `T` new tab, `W` close tab, `D` and `E` split, `F` search, `P` do
-anything by name, `H` history, `N` new window; F11 is full screen. Its
-Keyboard shortcuts page lists them all. Plain Ctrl keys stay the shell's.
+anything by name, `H` history, `N` new window; F11 is full screen. Plain
+Ctrl keys stay the shell's.
+
+Those are the Linux style. At its first start the desktop window asks
+whether you want them or the Windows style (as in Windows Terminal). In
+Settings, under Keys, you can switch, give any action another key, and keep
+several sets of your own. The text version keeps Ctrl+B, because the
+terminal it runs in takes most other keys.
+
+Ctrl+Plus, Ctrl+Minus and Ctrl with the wheel change the text of the one
+terminal you're in. Settings has the size they all start from, and Ctrl+0
+goes back to it.
 
 Mouse: click a pane to focus it; drag to select (double-click selects a
 word, triple-click a line); drag a pane border to resize the split. When

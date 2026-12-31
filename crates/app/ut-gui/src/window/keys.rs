@@ -2,14 +2,14 @@
 //! shell.
 
 use super::GuiApp;
-use crate::pages::Page;
+use crate::pages::{Do, Page};
 use egui::Key as EKey;
+use ut_input::shortcuts::Shortcut;
 use ut_input::{Key, Modifiers};
-use ut_ui::Side;
 
 #[derive(Default)]
 pub(crate) struct Keys {
-    /// Ctrl+B was pressed; the next key is a command (as in the text app).
+    /// The tmux key (Ctrl+B) was pressed; the next key is a command (as in the text app).
     prefix: bool,
     /// Held down on the touch keys, for the next key.
     pub ctrl: bool,
@@ -22,45 +22,10 @@ fn modifiers(m: &egui::Modifiers) -> Modifiers {
     Modifiers { ctrl: m.ctrl, alt: m.alt, shift: m.shift }
 }
 
-/// The action a shortcut stands for. Everything uses Ctrl+Shift, Ctrl+Alt
-/// or a function key, so plain Ctrl keys stay the shell's.
-pub(crate) fn shortcut(key: EKey, m: Modifiers) -> Option<&'static str> {
-    Some(match (m.ctrl, m.alt, m.shift, key) {
-        (true, false, true, EKey::T) => "new-tab",
-        (true, false, true, EKey::W) => "close-tab",
-        (true, false, true, EKey::U) => "reopen-tab",
-        (true, false, true, EKey::Tab) => "previous-tab",
-        (true, false, false, EKey::Tab) => "next-tab",
-        (true, false, false, EKey::PageUp) => "previous-tab",
-        (true, false, false, EKey::PageDown) => "next-tab",
-        (true, false, true, EKey::N) => "new-window",
-        (true, false, true, EKey::D) => "split-right",
-        (true, false, true, EKey::E) => "split-down",
-        (true, false, true, EKey::Enter) => "zoom",
-        (true, false, true, EKey::Q) => "close-pane",
-        (true, false, true, EKey::A) => "select-all",
-        (true, false, true, EKey::F) => "find",
-        (true, false, true, EKey::PageUp) => "previous-command",
-        (true, false, true, EKey::PageDown) => "next-command",
-        (true, false, true, EKey::P) => "palette",
-        (true, false, true, EKey::H) => "page-history",
-        (true, false, false, EKey::Comma) => "page-settings",
-        (true, false, _, EKey::Plus | EKey::Equals) => "larger",
-        (true, false, false, EKey::Minus) => "smaller",
-        (true, false, false, EKey::Num0) => "normal-size",
-        (false, false, false, EKey::F11) => "full-screen",
-        _ => return None,
-    })
-}
-
-fn side(key: EKey) -> Option<Side> {
-    Some(match key {
-        EKey::ArrowLeft => Side::Left,
-        EKey::ArrowRight => Side::Right,
-        EKey::ArrowUp => Side::Up,
-        EKey::ArrowDown => Side::Down,
-        _ => return None,
-    })
+/// Actions that would get in the way of editing text in a field, where
+/// these keys move the cursor, copy and paste.
+fn is_for_terminal(action: &str) -> bool {
+    matches!(action, "copy" | "paste" | "select-all" | "scroll-up" | "scroll-down" | "tmux-keys") || ["focus-", "resize-", "tab-"].iter().any(|p| action.starts_with(p))
 }
 
 impl GuiApp {
@@ -70,32 +35,41 @@ impl GuiApp {
         // A text field has the keyboard: only the window's shortcuts work.
         let typing = self.palette.is_open || self.renaming.is_some() || ctx.memory(|m| m.focused().is_some_and(|f| f != super::terminal_id()));
         for event in &events {
+            // egui turns Ctrl with C, X and V (with or without Shift and
+            // Alt) into these events and sends no key event for them.
+            let letter = |c| (Key::Char(c), Modifiers { ctrl: true, ..modifiers(&held) });
+            if self.pages.keys.is_recording() {
+                let pressed = match event {
+                    egui::Event::Copy => Some(letter('c')),
+                    egui::Event::Cut => Some(letter('x')),
+                    egui::Event::Paste(_) => Some(letter('v')),
+                    egui::Event::Key { key, pressed: true, modifiers: m, .. } => translate(*key).map(|k| (k, modifiers(m))),
+                    _ => None,
+                };
+                if let Some((key, m)) = pressed {
+                    if self.pages.keys.press(Shortcut::new(key, m), &mut self.settings) {
+                        self.perform(ctx, Do::Settings(true));
+                    }
+                    // Esc or Enter mustn't also act on what's drawn next.
+                    ctx.input_mut(|i| i.events.clear());
+                    return;
+                }
+                continue;
+            }
             match event {
-                // egui turns Ctrl+C / Ctrl+X / Ctrl+V (with or without
-                // Shift) into these three events and sends no key event,
-                // so this is the only place those keys can be seen.
-                // Ctrl+Shift+C always copies; plain Ctrl+C copies when
-                // text is selected and is the shell's interrupt otherwise.
-                egui::Event::Copy if !typing => match self.app.selection_text() {
-                    Some(text) => {
-                        self.copy(ctx, text);
-                        if !held.shift {
-                            self.app.clear_selection();
-                        }
+                egui::Event::Copy | egui::Event::Cut if !typing => {
+                    let (key, m) = letter(if *event == egui::Event::Copy { 'c' } else { 'x' });
+                    if !self.shortcut(ctx, key, m, typing, None) {
+                        self.send_key(ctx, key, m);
                     }
-                    None if !held.shift => self.send_key(ctx, Key::Char('c'), Modifiers::ctrl()),
-                    None => {}
-                },
-                egui::Event::Cut if !typing => self.send_key(ctx, Key::Char('x'), Modifiers::ctrl()),
-                // Ctrl+Shift+V pastes (through the paste check); plain
-                // Ctrl+V is the shell's own key (quoted insert in bash).
+                }
                 egui::Event::Paste(text) if !typing => {
-                    if held.shift || self.mouse.pasting {
+                    let (key, m) = letter('v');
+                    if std::mem::take(&mut self.mouse.pasting) {
                         self.app.paste(text);
-                    } else {
-                        self.send_key(ctx, Key::Char('v'), Modifiers::ctrl());
+                    } else if !self.shortcut(ctx, key, m, typing, Some(text)) {
+                        self.send_key(ctx, key, m);
                     }
-                    self.mouse.pasting = false;
                 }
                 egui::Event::Text(text) if !typing => {
                     for c in text.chars() {
@@ -130,15 +104,7 @@ impl GuiApp {
             }
             return;
         }
-        let asking = self.app.prompt.is_prompting();
-        if let Some(action) = shortcut(key, m).filter(|_| !asking) {
-            match action {
-                "page-history" => self.toggle_page(ctx, Page::History),
-                "page-settings" => self.toggle_page(ctx, Page::Settings),
-                "find" if self.app.find.is_some() => self.close_find(ctx),
-                "palette" if self.palette.is_open => self.palette.is_open = false,
-                _ => self.act(ctx, action),
-            }
+        if translate(key).is_some_and(|k| self.shortcut(ctx, k, m, typing, None)) {
             return;
         }
         if typing {
@@ -151,27 +117,6 @@ impl GuiApp {
             }
             return;
         }
-        if !asking && m.ctrl {
-            if let Some(side) = side(key) {
-                match (m.shift, m.alt) {
-                    (true, false) => return self.app.focus_side(side),
-                    (false, true) => return self.app.resize_pane(side),
-                    _ => {}
-                }
-            }
-        }
-        if !asking && m.alt && !m.ctrl && !m.shift {
-            if let Some(n) = key.name().parse::<usize>().ok().filter(|n| (1..=9).contains(n)) {
-                return self.app.select_tab(n - 1);
-            }
-        }
-        if !asking && m.shift && !m.ctrl && !m.alt {
-            match key {
-                EKey::PageUp => return self.app.scroll_active(self.app.half_page()),
-                EKey::PageDown => return self.app.scroll_active(-self.app.half_page()),
-                _ => {}
-            }
-        }
         let Some(k) = translate(key) else { return };
         // Plain letters arrive as text too; only what Ctrl or Alt makes of
         // them is taken here.
@@ -179,6 +124,39 @@ impl GuiApp {
             return;
         }
         self.send_key(ctx, k, m);
+    }
+
+    /// Do what a key stands for. False if it stands for nothing here, and
+    /// is the shell's. `pasted` is the clipboard's text, if it came along.
+    fn shortcut(&mut self, ctx: &egui::Context, key: Key, m: Modifiers, typing: bool, pasted: Option<&str>) -> bool {
+        let Some(action) = self.shortcuts.action(key, m).filter(|a| *a != "tmux-keys" && !(typing && is_for_terminal(a))) else { return false };
+        // A question is answered first; only copying is always possible.
+        if self.app.prompt.is_prompting() && action != "copy" {
+            return false;
+        }
+        match action {
+            "copy" => match self.app.selection_text() {
+                Some(text) => {
+                    self.copy(ctx, text);
+                    // Pressed again, Ctrl+C then stops the program.
+                    if m == Modifiers::ctrl() {
+                        self.app.clear_selection();
+                    }
+                }
+                None => return m != Modifiers::ctrl(),
+            },
+            "paste" => match pasted {
+                Some(text) => self.app.paste(text),
+                None => self.request_paste(ctx),
+            },
+            "page-history" => self.toggle_page(ctx, Page::History),
+            "page-settings" => self.toggle_page(ctx, Page::Settings),
+            "page-keys" => self.toggle_page(ctx, Page::Keys),
+            "find" if self.app.find.is_some() => self.close_find(ctx),
+            "palette" if self.palette.is_open => self.palette.is_open = false,
+            _ => self.act(ctx, action),
+        }
+        true
     }
 
     /// A key for the shell, or for the Ctrl+B commands the text front end
@@ -192,7 +170,7 @@ impl GuiApp {
         }
         if std::mem::take(&mut self.keys.prefix) {
             let action = match key {
-                Key::Char('b') if m.ctrl => return self.app.handle_key(key, m),
+                _ if self.shortcuts.action(key, m) == Some("tmux-keys") => return self.app.handle_key(key, m),
                 Key::Char(d @ '1'..='9') => return self.app.select_tab(d as usize - '1' as usize),
                 Key::Char('"') => "split-down",
                 Key::Char('-') => "split-right",
@@ -207,7 +185,7 @@ impl GuiApp {
             };
             return self.act(ctx, action);
         }
-        if key == Key::Char('b') && m.ctrl && !m.alt {
+        if self.shortcuts.action(key, m) == Some("tmux-keys") {
             self.keys.prefix = true;
             return;
         }
@@ -253,14 +231,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn plain_ctrl_letters_stay_the_shells() {
-        for key in [EKey::A, EKey::C, EKey::D, EKey::E, EKey::F, EKey::H, EKey::N, EKey::P, EKey::Q, EKey::R, EKey::T, EKey::U, EKey::W, EKey::Z, EKey::L] {
-            assert_eq!(shortcut(key, Modifiers::ctrl()), None, "Ctrl+{}", key.name());
-            assert!(matches!(translate(key), Some(Key::Char(_))));
-        }
-    }
-
-    #[test]
     fn keys_go_by_their_sign() {
         assert_eq!(translate(EKey::OpenBracket), Some(Key::Char('[')));
         assert_eq!(translate(EKey::Backslash), Some(Key::Char('\\')));
@@ -270,15 +240,24 @@ mod tests {
     }
 
     #[test]
-    fn every_shortcut_is_an_action_that_exists() {
-        let known: Vec<&str> = super::super::work::ACTIONS.iter().map(|a| a.0).chain(Page::ALL.iter().map(|p| p.id())).chain(["palette"]).collect();
-        for key in EKey::ALL {
-            for n in 0..8 {
-                let (ctrl, alt, shift) = (n & 1 > 0, n & 2 > 0, n & 4 > 0);
-                if let Some(id) = shortcut(*key, Modifiers { ctrl, alt, shift }) {
-                    assert!(known.contains(&id), "{id}");
+    fn every_key_a_style_uses_can_be_pressed() {
+        use ut_input::shortcuts::{Shortcuts, Style, ACTIONS};
+        let possible: Vec<Key> = EKey::ALL.iter().filter_map(|k| translate(*k)).collect();
+        for style in Style::ALL {
+            let keys = Shortcuts::new(style, &Default::default());
+            for (_, id, _) in ACTIONS {
+                for k in keys.of(id) {
+                    assert!(possible.contains(&k.key), "{k}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn every_shortcut_is_an_action_that_exists() {
+        let known: Vec<&str> = super::super::work::ACTIONS.iter().map(|a| a.0).chain(Page::ALL.iter().map(|p| p.id())).chain(["palette"]).collect();
+        for (_, id, _) in ut_input::shortcuts::ACTIONS {
+            assert!(known.contains(id) || is_for_terminal(id), "{id}");
         }
     }
 }

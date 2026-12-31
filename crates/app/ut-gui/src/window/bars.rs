@@ -155,7 +155,7 @@ impl GuiApp {
             });
         }
         let plus = Rect::from_min_size(pos2(x.min(room.right() - PLUS), room.top() + 9.0), vec2(PLUS, room.height() - 12.0));
-        let r = ui.interact(plus, ui.id().with("new-tab"), Sense::click()).on_hover_text(format!("{}  Ctrl+Shift+T", t("New tab")));
+        let r = ui.interact(plus, ui.id().with("new-tab"), Sense::click()).on_hover_text(format!("{}  {}", t("New tab"), self.shortcuts.text("new-tab")));
         r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, t("New tab")));
         if r.hovered() || r.has_focus() {
             ui.painter().rect_filled(plus, 7.0, c32(self.theme.raised()));
@@ -250,26 +250,26 @@ impl GuiApp {
         child.menu_button(t("Menu"), |ui| {
             ui.set_min_width(230.0);
             let mut chosen = None;
-            let mut item = |ui: &mut Ui, id: &'static str, name: &str, key: &str| {
-                if ui.add(egui::Button::new(t(name)).shortcut_text(key).frame(false).min_size(vec2(220.0, 26.0))).clicked() {
+            let mut item = |ui: &mut Ui, id: &'static str, name: &str| {
+                if ui.add(egui::Button::new(t(name)).shortcut_text(self.shortcuts.text(id)).frame(false).min_size(vec2(220.0, 26.0))).clicked() {
                     chosen = Some(id);
                 }
             };
-            item(ui, "new-window", "New window", "Ctrl+Shift+N");
-            item(ui, "split-right", "Split to the right", "Ctrl+Shift+D");
-            item(ui, "split-down", "Split below", "Ctrl+Shift+E");
-            item(ui, "find", "Search", "Ctrl+Shift+F");
-            item(ui, "palette", "Do anything by name", "Ctrl+Shift+P");
+            item(ui, "new-window", "New window");
+            item(ui, "split-right", "Split to the right");
+            item(ui, "split-down", "Split below");
+            item(ui, "find", "Search");
+            item(ui, "palette", "Do anything by name");
             ui.separator();
             for page in Page::ALL {
                 if page == Page::Keys {
                     ui.separator();
                 }
-                item(ui, page.id(), page.name(), "");
+                item(ui, page.id(), page.name());
             }
             ui.separator();
-            item(ui, "full-screen", "Full screen", "F11");
-            item(ui, "on-top", if self.on_top { "Don't keep on top" } else { "Keep on top" }, "");
+            item(ui, "full-screen", "Full screen");
+            item(ui, "on-top", if self.on_top { "Don't keep on top" } else { "Keep on top" });
             if let Some(id) = chosen {
                 ui.close_menu();
                 self.act(ui.ctx(), id);
@@ -522,8 +522,8 @@ impl GuiApp {
                 let visible = || app.tab.active_pane().map(|p| p.terminal.plain_text().join("\n")).unwrap_or_default();
                 self.pages.assistant.show(ui, &self.settings, visible, out);
             }
-            Page::Keys => pages::keys::show(ui),
-            Page::Settings => self.pages.settings.show(ui, &mut self.settings, &self.themes, out),
+            Page::Keys => self.pages.keys.show(ui, &mut self.settings, out),
+            Page::Settings => self.pages.settings.show(ui, &mut self.settings, &self.themes, &mut self.pages.keys, out),
         }
     }
 

@@ -9,6 +9,8 @@ on:
     branches:
       - main
       - terminal-complete
+      - edit-shortcuts
+      - fewer-questions
       - 'test-*'
   pull_request: {}
   workflow_dispatch: {}

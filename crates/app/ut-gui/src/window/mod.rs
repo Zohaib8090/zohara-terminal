@@ -7,6 +7,7 @@ mod demo;
 mod keys;
 mod palette;
 mod panes;
+mod welcome;
 mod work;
 
 pub use demo::Demo;
@@ -24,6 +25,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use ut_grid::CursorShape;
 use ut_history::store::{Opened, Store};
+use ut_input::shortcuts::Shortcuts;
 use ut_theme::Theme;
 use ut_tui::{App, Options};
 
@@ -46,6 +48,7 @@ pub(crate) struct Pages {
     pub learn: pages::learn::Learn,
     pub assistant: pages::assistant::Assistant,
     pub settings: pages::settings::Settings,
+    pub keys: pages::keys::Keys,
 }
 
 /// A yes-or-no question about the window's own things (closing a tab with
@@ -98,6 +101,10 @@ pub struct GuiApp {
     pub(crate) palette: palette::PaletteUi,
     pub(crate) find_text: String,
     pub(crate) keys: keys::Keys,
+    /// What each key does, from the settings.
+    pub(crate) shortcuts: Shortcuts,
+    /// Show the first question also while driven by a script.
+    demo_welcome: bool,
     pub(crate) mouse: panes::Mouse,
     /// Each pane's text area from the last frame.
     pub(crate) pane_text: HashMap<u64, Rect>,
@@ -174,6 +181,8 @@ impl GuiApp {
             palette: Default::default(),
             find_text: String::new(),
             keys: Default::default(),
+            shortcuts: Shortcuts::default(),
+            demo_welcome: false,
             mouse: Default::default(),
             pane_text: HashMap::new(),
             panes_rect: Rect::NOTHING,
@@ -245,6 +254,7 @@ impl GuiApp {
     pub(crate) fn apply_settings(&mut self) {
         lang::set(&self.settings.language);
         self.theme = self.themes.iter().find(|t| t.id == self.settings.theme).cloned().unwrap_or_else(ut_theme::desktop::zohara_theme);
+        self.shortcuts = self.settings.keys();
         let folder = self.app.options.folder.clone();
         let mut options = options(&self.settings, self.safe);
         options.folder = options.folder.or(folder);
@@ -425,6 +435,7 @@ impl GuiApp {
 
     pub(crate) fn open_page(&mut self, page: Page) {
         self.sheet = Some(page);
+        self.pages.keys.stop();
         match page {
             Page::Workflows => self.pages.workflows.reload(),
             Page::Sessions => self.pages.sessions.reload(),
@@ -443,6 +454,7 @@ impl GuiApp {
 
     pub(crate) fn close_sheet(&mut self, ctx: &egui::Context) {
         self.sheet = None;
+        self.pages.keys.stop();
         ctx.memory_mut(|m| m.request_focus(terminal_id()));
     }
 
@@ -586,6 +598,7 @@ impl GuiApp {
         self.side_page(ctx, radius);
         self.central(ctx);
         self.draw_palette(ctx);
+        self.welcome(ctx);
 
         self.frames += 1;
         if self.quitting || self.app.should_quit {

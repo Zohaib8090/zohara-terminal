@@ -8,7 +8,9 @@
 //! logic here makes it testable without a window.
 
 use std::path::PathBuf;
-use ut_config::{BellStyle, Profile};
+use std::collections::BTreeMap;
+use ut_config::{BellStyle, Profile, ShortcutSet};
+use ut_input::shortcuts::{Shortcut, Shortcuts, Style};
 use ut_profile::ProfileService;
 
 pub use ut_profile::config_path;
@@ -84,6 +86,11 @@ pub struct SettingsState {
     pub assistant_address: String,
     pub assistant_model: String,
     pub assistant_key_variable: String,
+    // Keys
+    /// A style's id or the name of one of `shortcut_sets`; `None` until the
+    /// person has chosen.
+    pub shortcuts: Option<String>,
+    pub shortcut_sets: BTreeMap<String, ShortcutSet>,
     /// The last problem reading or writing the file.
     pub status: Option<String>,
 }
@@ -136,6 +143,8 @@ impl SettingsState {
             assistant_address: "http://127.0.0.1:11434".into(),
             assistant_model: String::new(),
             assistant_key_variable: String::new(),
+            shortcuts: None,
+            shortcut_sets: BTreeMap::new(),
             status: None,
         }
     }
@@ -187,6 +196,8 @@ impl SettingsState {
         take(&mut self.plugins, p.plugins);
         take(&mut self.bell_style, p.bell_style.map(bell_style_index));
         take(&mut self.notify_after, p.notify_after);
+        self.shortcuts = p.shortcuts;
+        self.shortcut_sets = p.shortcut_sets;
         take(&mut self.assistant, p.assistant);
         take(&mut self.assistant_address, p.assistant_address);
         take(&mut self.assistant_model, p.assistant_model);
@@ -223,11 +234,84 @@ impl SettingsState {
         p.plugins = Some(self.plugins);
         p.bell_style = Some(bell_style_from_index(self.bell_style));
         p.notify_after = Some(self.notify_after);
+        p.shortcuts = self.shortcuts.clone();
+        p.shortcut_sets = self.shortcut_sets.clone();
         p.assistant = filled(&self.assistant);
         p.assistant_address = filled(&self.assistant_address);
         p.assistant_model = filled(&self.assistant_model);
         p.assistant_key_variable = filled(&self.assistant_key_variable);
         p
+    }
+
+    /// The person's own set in use, if it isn't a built-in style.
+    pub fn own_set(&self) -> Option<(&str, &ShortcutSet)> {
+        let name = self.shortcuts.as_deref()?;
+        self.shortcut_sets.get(name).map(|set| (name, set))
+    }
+
+    /// The built-in style in use, or the one the own set starts from.
+    pub fn shortcut_style(&self) -> Style {
+        let id = self.own_set().map(|(_, set)| set.style.as_str()).or(self.shortcuts.as_deref());
+        id.and_then(Style::from_id).unwrap_or_default()
+    }
+
+    pub fn keys(&self) -> Shortcuts {
+        let changes = self.own_set().map(|(_, set)| set.keys.clone()).unwrap_or_default();
+        Shortcuts::new(self.shortcut_style(), &changes)
+    }
+
+    /// Start a set of one's own from what is in use now.
+    pub fn new_set(&mut self, name: &str) {
+        let set = ShortcutSet { style: self.shortcut_style().id().into(), keys: self.own_set().map(|(_, set)| set.keys.clone()).unwrap_or_default() };
+        let taken = |n: &str| self.shortcut_sets.contains_key(n) || Style::from_id(n).is_some();
+        let name = (1..).map(|n| if n == 1 { name.to_string() } else { format!("{name} {n}") }).find(|n| !taken(n)).unwrap_or_default();
+        self.shortcut_sets.insert(name.clone(), set);
+        self.shortcuts = Some(name);
+    }
+
+    pub fn rename_set(&mut self, to: &str) {
+        let to = to.trim();
+        let Some((from, set)) = self.own_set().map(|(n, s)| (n.to_string(), s.clone())) else { return };
+        if to.is_empty() || Style::from_id(to).is_some() || self.shortcut_sets.contains_key(to) {
+            return;
+        }
+        self.shortcut_sets.remove(&from);
+        self.shortcut_sets.insert(to.to_string(), set);
+        self.shortcuts = Some(to.to_string());
+    }
+
+    pub fn delete_set(&mut self) {
+        let style = self.shortcut_style();
+        if let Some(name) = self.own_set().map(|(n, _)| n.to_string()) {
+            self.shortcut_sets.remove(&name);
+            self.shortcuts = Some(style.id().into());
+        }
+    }
+
+    /// Give an action these keys, taking them from whatever has them. The
+    /// built-in styles stay as they are: the first change starts an own set.
+    pub fn set_keys(&mut self, action: &str, keys: &[Shortcut], name: &str) {
+        if self.own_set().is_none() {
+            self.new_set(name);
+        }
+        let now = self.keys();
+        let Some(set) = self.shortcuts.as_ref().and_then(|n| self.shortcut_sets.get_mut(n)) else { return };
+        let text = |keys: &mut dyn Iterator<Item = &Shortcut>| keys.map(Shortcut::to_string).collect::<Vec<_>>();
+        for (_, other, _) in ut_input::shortcuts::ACTIONS.iter().filter(|a| a.1 != action) {
+            if now.of(other).iter().any(|k| keys.contains(k)) {
+                set.keys.insert(other.to_string(), text(&mut now.of(other).iter().filter(|k| !keys.contains(k))));
+            }
+        }
+        set.keys.insert(action.to_string(), text(&mut keys.iter()));
+    }
+
+    /// Back to the keys the style has for this action.
+    pub fn usual_keys(&mut self, action: &str, name: &str) {
+        let usual = Shortcuts::new(self.shortcut_style(), &Default::default()).of(action).to_vec();
+        self.set_keys(action, &usual, name);
+        if let Some(set) = self.shortcuts.as_ref().and_then(|n| self.shortcut_sets.get_mut(n)) {
+            set.keys.remove(action);
+        }
     }
 
     /// Write the current values into the "default" profile and save the
@@ -283,6 +367,43 @@ mod tests {
         assert_eq!(s.bell_style, 2);
         assert_eq!(s.sensitivity, 3);
         assert!(s.allow_clipboard_write);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn own_shortcuts_start_from_a_style_and_are_kept() {
+        let path = temp_path("shortcuts");
+        let _ = std::fs::remove_file(&path);
+        let key = |t: &str| Shortcut::parse(t).unwrap();
+        {
+            let mut s = SettingsState::load_from(path.clone());
+            assert_eq!(s.shortcuts, None, "not asked yet");
+            assert_eq!(s.keys().text("copy"), "Ctrl+Shift+C", "until then the keys stay as they were");
+            s.shortcuts = Some("windows".into());
+            s.set_keys("find", &[key("Ctrl+Shift+T")], "Mine");
+            assert_eq!((s.keys().text("find").as_str(), s.keys().text("new-tab").as_str()), ("Ctrl+Shift+T", ""));
+            s.set_keys("new-tab", &[key("F5")], "Mine");
+            s.save();
+        }
+        let mut s = SettingsState::load_from(path.clone());
+        assert_eq!(s.own_set().unwrap().0, "Mine");
+        assert_eq!((s.keys().text("copy").as_str(), s.keys().text("new-tab").as_str()), ("Ctrl+C", "F5"));
+        // Its usual key goes back to it, and "find" has none then.
+        s.usual_keys("new-tab", "Mine");
+        assert_eq!((s.keys().text("new-tab").as_str(), s.keys().text("find").as_str()), ("Ctrl+Shift+T", ""));
+        s.usual_keys("find", "Mine");
+        assert_eq!(s.keys().text("find"), "Ctrl+Shift+F");
+        // A second set, a name of its own, and back to the style.
+        s.new_set("Mine");
+        assert_eq!(s.own_set().unwrap().0, "Mine 2");
+        s.rename_set("Work");
+        s.rename_set("windows");
+        assert_eq!(s.own_set().unwrap().0, "Work", "a style's name can't be taken");
+        s.delete_set();
+        assert_eq!((s.shortcuts.as_deref(), s.shortcut_sets.len()), (Some("windows"), 1));
+        // A file that names a set that isn't there still works.
+        s.shortcuts = Some("nothing".into());
+        assert_eq!(s.keys().text("copy"), "Ctrl+Shift+C");
         let _ = std::fs::remove_file(&path);
     }
 

@@ -11,6 +11,7 @@ enum View {
     Look,
     Shell,
     Safety,
+    Keys,
     More,
 }
 
@@ -22,8 +23,12 @@ pub struct Settings {
 }
 
 impl Settings {
-    pub fn show(&mut self, ui: &mut Ui, s: &mut SettingsState, themes: &[Theme], out: &mut Vec<Do>) {
-        choice(ui, &mut self.view, &[(View::Look, "Look"), (View::Shell, "Shell"), (View::Safety, "Safety"), (View::More, "More")]);
+    pub fn show(&mut self, ui: &mut Ui, s: &mut SettingsState, themes: &[Theme], keys: &mut super::keys::Keys, out: &mut Vec<Do>) {
+        let before = self.view;
+        choice(ui, &mut self.view, &[(View::Look, "Look"), (View::Shell, "Shell"), (View::Safety, "Safety"), (View::Keys, "Keys"), (View::More, "More")]);
+        if before != self.view {
+            keys.stop();
+        }
         if let Some(problem) = &s.status {
             let color = ui.visuals().error_fg_color;
             ui.add(egui::Label::new(egui::RichText::new(problem).color(color)).wrap());
@@ -34,6 +39,10 @@ impl Settings {
                 View::Look => self.look(ui, s, themes),
                 View::Shell => (self.shell(ui, s), false),
                 View::Safety => (safety(ui, s), false),
+                View::Keys => {
+                    keys.show(ui, s, out);
+                    (false, false)
+                }
                 View::More => (more(ui, s, out), false),
             };
             if changed {

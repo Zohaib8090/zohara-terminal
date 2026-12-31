@@ -9,7 +9,7 @@
 //! it — that belongs to `ut-profile` (the service) and `ut-ui`.
 
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// A complete or partial terminal profile. Every field is optional so a
 /// profile can be a small override that inherits the rest from a parent
@@ -120,6 +120,25 @@ pub struct Profile {
 
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub startup_commands: Vec<String>,
+
+    /// Which shortcuts to use: "linux", "windows" or the name of a set in
+    /// `shortcut_sets`. Not set until the person has chosen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shortcuts: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub shortcut_sets: BTreeMap<String, ShortcutSet>,
+}
+
+/// A person's own shortcuts: a built-in style and what differs from it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ShortcutSet {
+    /// "linux" or "windows".
+    #[serde(default)]
+    pub style: String,
+    /// Action to keys, such as `find = ["Ctrl+Shift+F"]`. No keys at all
+    /// means the action has none.
+    #[serde(default)]
+    pub keys: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -178,6 +197,8 @@ impl Profile {
             assistant_key_variable: self.assistant_key_variable.clone().or_else(|| parent.assistant_key_variable.clone()),
             plugins: self.plugins.or(parent.plugins),
             startup_commands,
+            shortcuts: self.shortcuts.clone().or_else(|| parent.shortcuts.clone()),
+            shortcut_sets: parent.shortcut_sets.clone().into_iter().chain(self.shortcut_sets.clone()).collect(),
         }
     }
 }

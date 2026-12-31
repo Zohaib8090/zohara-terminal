@@ -439,6 +439,9 @@ impl GuiApp {
                 Some((row, id, c32(color)))
             })
             .collect();
+        // A line given up with Ctrl+C leaves its mark behind, and the same
+        // command's real one is further down.
+        let marks: Vec<_> = marks.iter().enumerate().filter(|(i, m)| !marks[i + 1..].iter().any(|later| later.1 == m.1)).map(|(_, m)| *m).collect();
         let ended = self.app.ended(pane).cloned();
         for (row, block, color) in marks {
             let middle = pos2(outer.left() + GUTTER / 2.0, inner.top() + (row as f32 + 0.5) * cell.y);
@@ -484,6 +487,7 @@ impl GuiApp {
         ui.set_min_width(220.0);
         let Some(menu) = self.mouse.menu.clone() else { return };
         let ctx = ui.ctx().clone();
+        let keys = self.shortcuts.clone();
         let item = |ui: &mut Ui, name: &str, key: &str, enabled: bool| {
             let clicked = ui.add_enabled(enabled, egui::Button::new(t(name)).shortcut_text(key).frame(false).min_size(vec2(210.0, 25.0))).clicked();
             if clicked {
@@ -515,27 +519,19 @@ impl GuiApp {
             ui.separator();
         }
         let selected = self.app.selection_text().is_some();
-        if item(ui, "Copy", "Ctrl+Shift+C", selected) {
+        if item(ui, "Copy", &keys.text("copy"), selected) {
             self.act(&ctx, "copy");
         }
-        if item(ui, "Paste", "Ctrl+Shift+V", true) {
-            // Arrives as a paste event, through the same check.
-            self.mouse.pasting = true;
-            ctx.memory_mut(|m| m.request_focus(super::terminal_id()));
-            ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+        if item(ui, "Paste", &keys.text("paste"), true) {
+            self.request_paste(&ctx);
         }
         if let Some(block) = menu.block {
             ui.separator();
             self.block_items(ui, menu.pane, block);
         }
         ui.separator();
-        for (name, key, id) in [
-            ("Search", "Ctrl+Shift+F", "find"),
-            ("Split to the right", "Ctrl+Shift+D", "split-right"),
-            ("Split below", "Ctrl+Shift+E", "split-down"),
-            ("Close this pane", "Ctrl+Shift+Q", "close-pane"),
-        ] {
-            if item(ui, name, key, true) {
+        for (name, id) in [("Search", "find"), ("Split to the right", "split-right"), ("Split below", "split-down"), ("Close this pane", "close-pane")] {
+            if item(ui, name, &keys.text(id), true) {
                 self.act(&ctx, id);
             }
         }

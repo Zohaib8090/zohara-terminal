@@ -3,7 +3,7 @@
 //!
 //! A script is a list of steps: `type:TEXT` (and Enter), `keys:TEXT`,
 //! `color:N` (the tab's), `do:ACTION` (an id from the menu or the palette), `wait:FRAMES`,
-//! `press:Ctrl+T` (a key press), `palette:TEXT`, `find:TEXT`, `size:WxH`, `click:X,Y`, `menu:X,Y`.
+//! `press:Ctrl+T` (a key press), `welcome` (the first question), `palette:TEXT`, `find:TEXT`, `size:WxH`, `click:X,Y`, `menu:X,Y`.
 
 use super::GuiApp;
 use std::collections::VecDeque;
@@ -88,6 +88,7 @@ impl GuiApp {
                 }
             }
             "color" => self.app.set_tab_color(self.app.active_tab_index(), rest.parse().ok()),
+            "welcome" => self.demo_welcome = true,
             "do" => self.act(ctx, rest),
             "wait" => self.demo.wait = rest.parse().unwrap_or(30),
             "palette" => {

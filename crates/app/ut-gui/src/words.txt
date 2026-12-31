@@ -375,3 +375,49 @@ page|صفحہ|صفحة
 1,000|1,000|1,000
 10,000|10,000|10,000
 100,000|100,000|100,000
+As in other terminals on Linux. Ctrl+C always stops a program, so copying is Ctrl+Shift+C.|لینکس کے دوسرے ٹرمینلز کی طرح۔ Ctrl+C ہمیشہ پروگرام روکتا ہے، اس لیے نقل Ctrl+Shift+C سے ہوتی ہے۔|كما في طرفيات لينكس الأخرى. Ctrl+C يوقف البرنامج دائمًا، لذا يكون النسخ بـ Ctrl+Shift+C.
+Ctrl+C copies while text is selected and stops a program when none is. Ctrl+V pastes.|متن منتخب ہو تو Ctrl+C نقل کرتا ہے، ورنہ پروگرام روکتا ہے۔ Ctrl+V چسپاں کرتا ہے۔|ينسخ Ctrl+C عندما يكون نص محددًا ويوقف البرنامج إن لم يكن. Ctrl+V يلصق.
+Ctrl+C stops programs, so only Copy can share it.|Ctrl+C پروگرام روکتا ہے، اس لیے اسے صرف نقل کے ساتھ رکھا جا سکتا ہے۔|يوقف Ctrl+C البرامج، فلا يشاركه إلا النسخ.
+Find a shortcut|شارٹ کٹ تلاش کریں|ابحث عن اختصار
+Go to the pane above|اوپر والے حصے میں جائیں|الانتقال إلى القسم الأعلى
+Go to the pane below|نیچے والے حصے میں جائیں|الانتقال إلى القسم الأسفل
+Go to the pane on the left|بائیں حصے میں جائیں|الانتقال إلى القسم الأيسر
+Go to the pane on the right|دائیں حصے میں جائیں|الانتقال إلى القسم الأيمن
+Keys|کیز|المفاتيح
+Linux|لینکس|لينكس
+Mouse|ماؤس|الفأرة
+Move the border down|حد نیچے کریں|تحريك الحد إلى الأسفل
+Move the border left|حد بائیں کریں|تحريك الحد إلى اليسار
+Move the border right|حد دائیں کریں|تحريك الحد إلى اليمين
+Move the border up|حد اوپر کریں|تحريك الحد إلى الأعلى
+My shortcuts|میرے شارٹ کٹ|اختصاراتي
+New set of my own|اپنا نیا سیٹ|مجموعة جديدة خاصة بي
+No keys|کوئی کی نہیں|بلا مفاتيح
+Press the new keys now. Esc leaves it as it is.|اب نئی کیز دبائیں۔ Esc اسے ویسے ہی رہنے دیتا ہے۔|اضغط المفاتيح الجديدة الآن. Esc يتركه كما هو.
+Scroll down|نیچے سرکائیں|التمرير إلى الأسفل
+Scroll up|اوپر سرکائیں|التمرير إلى الأعلى
+Start a tmux command|tmux کمانڈ شروع کریں|بدء أمر tmux
+Style|انداز|النمط
+Tab 1|ٹیب 1|اللسان 1
+Tab 2|ٹیب 2|اللسان 2
+Tab 3|ٹیب 3|اللسان 3
+Tab 4|ٹیب 4|اللسان 4
+Tab 5|ٹیب 5|اللسان 5
+Tab 6|ٹیب 6|اللسان 6
+Tab 7|ٹیب 7|اللسان 7
+Tab 8|ٹیب 8|اللسان 8
+Tab 9|ٹیب 9|اللسان 9
+The shell and editors have their own use for {}, and wouldn't get it any more.|شیل اور ایڈیٹر {} کو خود استعمال کرتے ہیں، پھر یہ ان تک نہیں پہنچے گی۔|تستعمل الصدفة والمحررات {} بنفسها، ولن يصل إليها بعد ذلك.
+This key is needed for typing. Hold Ctrl or Alt with it, or use F1 to F12.|یہ کی لکھنے کے لیے چاہیے۔ اس کے ساتھ Ctrl یا Alt دبائیں، یا F1 سے F12 استعمال کریں۔|هذا المفتاح لازم للكتابة. اضغط معه Ctrl أو Alt، أو استعمل F1 إلى F12.
+Use it anyway|پھر بھی استعمال کریں|استعماله رغم ذلك
+Use it here instead|اس کی جگہ یہاں استعمال کریں|استعماله هنا بدلًا من ذلك
+Usual keys|عام کیز|المفاتيح المعتادة
+Which shortcuts do you want?|آپ کون سے شارٹ کٹ چاہتے ہیں؟|أي اختصارات تريد؟
+Windows|ونڈوز|ويندوز
+You can switch or change every key later, in Settings under Keys.|بعد میں ترتیبات کے کیز حصے میں ہر کی بدلی جا سکتی ہے۔|يمكنك التبديل أو تغيير أي مفتاح لاحقًا من الإعدادات، قسم المفاتيح.
+Your own set. What you haven't changed is as in the {} style.|آپ کا اپنا سیٹ۔ جو آپ نے نہیں بدلا وہ {} انداز جیسا ہے۔|مجموعتك الخاصة. ما لم تغيره يبقى كما في نمط {}.
+{} is already used for: {}|{} پہلے سے اس کے لیے ہے: {}|{} مستعمل بالفعل لـ: {}
+Use the Linux keys|لینکس کی کیز استعمال کریں|استعمال مفاتيح لينكس
+Use the Windows keys|ونڈوز کی کیز استعمال کریں|استعمال مفاتيح ويندوز
+Larger or smaller text|بڑا یا چھوٹا متن|نص أكبر أو أصغر
+Select in a program that uses the mouse|ماؤس استعمال کرنے والے پروگرام میں منتخب کریں|التحديد في برنامج يستعمل الفأرة

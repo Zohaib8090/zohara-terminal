@@ -9,6 +9,8 @@
 //! `ut_grid::Terminal`) and returns the exact bytes to write to the PTY.
 //! No GUI toolkit, no PTY, no allocation beyond the returned `Vec<u8>`.
 
+pub mod shortcuts;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Key {
     Char(char),

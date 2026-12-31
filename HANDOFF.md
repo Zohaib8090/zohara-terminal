@@ -17,6 +17,12 @@ For whoever continues. Read this, then `README.md`, `.roadmap.md`, and
 
 ## Decisions worth knowing
 
+- **Every shortcut comes from `ut_input::shortcuts`.** Menus, tips and pages
+  read the key from there; never write one out. Own sets keep only what
+  differs from a style, so a new action has its usual key in them too.
+- **Publishing needs a secret.** `publish-alpha.yml` sends nothing unless this
+  repository has `PACKAGES_DISPATCH_TOKEN`, and still ends green. Without it,
+  run `publish.yml` in `zohara-packages` by hand with the build's run id.
 - **Ctrl+Shift+P opens the palette**, not Ctrl+P: plain Ctrl keys belong to
   the shell.
 - **The typed line is tracked, and read off the screen when tracking can't be

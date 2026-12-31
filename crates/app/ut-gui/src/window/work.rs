@@ -64,7 +64,18 @@ impl GuiApp {
                 gui.say(f("A new shell could not be started: {}", &[&e.to_string()]));
             }
         };
+        let side = |id: &str| match id.rsplit('-').next() {
+            Some("left") => Side::Left,
+            Some("right") => Side::Right,
+            Some("up") => Side::Up,
+            _ => Side::Down,
+        };
         match id {
+            "focus-left" | "focus-right" | "focus-up" | "focus-down" => self.app.focus_side(side(id)),
+            "resize-left" | "resize-right" | "resize-up" | "resize-down" => self.app.resize_pane(side(id)),
+            "scroll-up" => self.app.scroll_active(self.app.half_page()),
+            "scroll-down" => self.app.scroll_active(-self.app.half_page()),
+            "paste" => self.request_paste(ctx),
             "new-tab" => self.new_tab(),
             "new-window" => {
                 let mut c = std::process::Command::new(std::env::current_exe().unwrap_or_else(|_| "ut-gui".into()));
@@ -150,9 +161,21 @@ impl GuiApp {
                 }
             }
             "palette" => self.palette.open(),
+            _ if id.starts_with("tab-") => {
+                if let Some(n) = id[4..].parse::<usize>().ok().filter(|n| *n > 0) {
+                    self.app.select_tab(n - 1);
+                }
+            }
             "quit" => self.try_quit(),
             _ => {}
         }
+    }
+
+    /// The text arrives as a paste event, and goes through the same check.
+    pub(crate) fn request_paste(&mut self, ctx: &egui::Context) {
+        self.mouse.pasting = true;
+        ctx.memory_mut(|m| m.request_focus(super::terminal_id()));
+        ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
     }
 
     fn keep_on_top(&mut self, ctx: &egui::Context, on: bool) {
