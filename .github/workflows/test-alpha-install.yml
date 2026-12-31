@@ -57,3 +57,46 @@ jobs:
           name: window-${{ matrix.from }}
           path: shot.png
           retention-days: 3
+
+  desktop:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - run: |
+          printf '\n[zohara-alpha]\nSigLevel = Optional TrustAll\nServer = https://github.com/Zohaib8090/zohara-packages/releases/download/channel-alpha\n' >> /etc/pacman.conf
+          pacman -Syu --noconfirm --needed base-devel git rust pkgconf libinput libxkbcommon libglvnd mesa seatd wayland pam \
+            xorg-server-xvfb xorg-xauth imagemagick xdotool libxcursor libxi libxrandr dbus ttf-dejavu noto-fonts zohara-terminal
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            /desk/target
+          key: desk-537a15c
+      - name: Build his desktop's windowed mode, at the commit alpha has
+        run: |
+          mkdir -p /desk && cd /desk && [ -d src ] || git clone -q https://github.com/Zohaib8090/zohara-desktop /desk/src
+          cd /desk/src && git checkout -q 537a15ca165d9bfd11376fa8dd69c40c63ee67ed && cd compositor
+          CARGO_TARGET_DIR=/desk/target cargo build --release --locked --features nested --bin zohara-session
+      - name: The Terminal in it, at 1x and 1.25x
+        run: |
+          useradd -m t; mkdir -p /pics; chmod 777 /pics
+          cat > /go.sh <<'S'
+          set -u
+          export XDG_RUNTIME_DIR=$(mktemp -d) LIBGL_ALWAYS_SOFTWARE=1 LANG=C.UTF-8 SHELL=/bin/bash HOME=/home/t
+          chmod 700 $XDG_RUNTIME_DIR; mkdir -p $HOME/.config/zohara
+          printf '[display]\nscale = %s\n' "$1" | tee $HOME/.config/zohara/session.toml $HOME/.config/zohara/compositor.toml
+          timeout 60 dbus-run-session -- /desk/target/release/zohara-session --nested --run ut-gui > /pics/log-$1.txt 2>&1 &
+          sleep 18; import -window root /pics/desktop-$1.png
+          xdotool mousemove 640 400 click 1; sleep 1; xdotool type 'echo hello from alpha'; xdotool key Return; sleep 2
+          import -window root /pics/typed-$1.png
+          wait
+          S
+          for s in 1 1.25; do setpriv --reuid t --regid t --clear-groups xvfb-run -a -s "-screen 0 1920x1080x24" bash /go.sh $s || true; done
+          tail -n 25 /pics/log-*.txt; ls -l /pics
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desktop
+          path: /pics
+          retention-days: 3
