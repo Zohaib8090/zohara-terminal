@@ -90,11 +90,11 @@ jobs:
           printf '[display]\nscale = %s\n' "$1" | tee $HOME/.config/zohara/session.toml $HOME/.config/zohara/compositor.toml
           timeout 60 dbus-run-session -- /desk/target/release/zohara-session --nested --run ut-gui > /pics/log-$1.txt 2>&1 &
           sleep 18; import -window root /pics/desktop-$1.png
-          xdotool mousemove 640 400 click 1; sleep 1; xdotool type 'echo hello from alpha'; xdotool key Return; sleep 2
+          xdotool mousemove 640 400 click 1; sleep 1; xdotool key ctrl+comma; sleep 2
           import -window root /pics/typed-$1.png
           wait
           S
-          for s in 1 1.25; do setpriv --reuid t --regid t --clear-groups xvfb-run -a -s "-screen 0 1920x1080x24" bash /go.sh $s || true; done
+          for s in 1.25; do WINIT_X11_SCALE_FACTOR=$s setpriv --reuid t --regid t --clear-groups xvfb-run -a -s "-screen 0 1920x1080x24" bash /go.sh $s || true; done
           tail -n 25 /pics/log-*.txt; ls -l /pics
           for f in /pics/typed-*.png; do magick $f -resize 1440x -quality 80 /tmp/x.jpg; echo "BEGIN $(basename $f .png)"; base64 -w 4000 /tmp/x.jpg; echo "END"; done
       - uses: actions/upload-artifact@v4
