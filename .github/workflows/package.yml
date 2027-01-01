@@ -44,8 +44,8 @@ jobs:
 
       - name: Build the package with makepkg
         run: |
-          version="$(sed -n 's/^pkgver=//p' PKGBUILD).$(date -u +%Y%m%d%H%M)"
-          su builder -c "cd '$GITHUB_WORKSPACE' && _PKGVER=$version makepkg --noconfirm --skippgpcheck"
+          release="$(date -u +%Y%m%d%H%M)"
+          su builder -c "cd '$GITHUB_WORKSPACE' && _PKGREL=$release makepkg --noconfirm --skippgpcheck"
 
       - name: Show what got built
         run: |

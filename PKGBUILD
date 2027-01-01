@@ -13,8 +13,10 @@
 # `ut-app` (a minimal demo binary, not meant for daily use). `ut-tui` is
 # also installed under the friendlier name `zohara-terminal`.
 pkgname=zohara-terminal
-pkgver=0.1.0
-pkgrel=1
+# Version: pkgver is the Zohara release in VERSION; pkgrel is the date and time of the build (UTC), so it shows as
+# 1.2.0-202701010600. Change VERSION only after that release has gone to stable.
+pkgver=${_PKGVER:-$(cat "$startdir/VERSION")}
+pkgrel=${_PKGREL:-1}
 pkgdesc="Zohara's terminal: tabs, split panes, saved history and a check before risky commands"
 arch=('x86_64' 'aarch64')
 url="https://github.com/Zohaib8090/zohara-terminal"
@@ -34,12 +36,6 @@ makedepends=('rust' 'pkgconf')
 options=('!lto')
 source=()
 sha256sums=()
-
-# GitHub's builds add the build time, e.g. 0.1.0.202612310500. Without it every
-# build has the same version, and pacman never offers the newer one.
-pkgver() {
-  echo "${_PKGVER:-0.1.0}"
-}
 
 build() {
   cd "$startdir"
