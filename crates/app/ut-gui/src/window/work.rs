@@ -258,7 +258,7 @@ impl GuiApp {
                 self.apply_settings();
             }
             Do::SaveReport => {
-                let version = env!("CARGO_PKG_VERSION").to_string();
+                let version = crate::VERSION.to_string();
                 let marks = format!("{:?}", self.app.tab.active_pane().map(|p| p.terminal.blocks.state));
                 let app = [("Version", version), ("Theme", self.theme.id.clone()), ("Font", self.settings.font_family.clone()), ("Shell marks", marks), ("Session", std::env::var("XDG_SESSION_TYPE").unwrap_or_default())];
                 let report = ut_system::report::build(&app.map(|(k, v)| (k.to_string(), v)));

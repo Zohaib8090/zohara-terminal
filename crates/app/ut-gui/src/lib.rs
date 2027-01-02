@@ -23,3 +23,9 @@ pub mod paint;
 pub mod settings;
 pub mod widgets;
 pub mod window;
+
+/// The package's version (`1.2.0-<build time>`), set by the package build; Cargo's own number in a build made by hand.
+pub const VERSION: &str = match option_env!("ZOHARA_VERSION") {
+    Some(v) => v,
+    None => env!("CARGO_PKG_VERSION"),
+};

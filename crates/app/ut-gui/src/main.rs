@@ -29,7 +29,7 @@ fn main() -> eframe::Result<()> {
             "--demo" => steps.extend(args.next()),
             "--picture" => picture = args.next().map(PathBuf::from),
             "--version" => {
-                println!("Zohara Terminal {}", env!("CARGO_PKG_VERSION"));
+                println!("Zohara Terminal {}", ut_gui::VERSION);
                 return Ok(());
             }
             "--help" | "-h" => {

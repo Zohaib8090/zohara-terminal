@@ -219,6 +219,6 @@ fn more(ui: &mut Ui, s: &mut SettingsState, out: &mut Vec<Do>) -> bool {
     }
     ui.add_space(10.0);
     note(ui, "If the terminal ever won't start properly, run: ut-gui --safe");
-    detail(ui, concat!("Zohara Terminal ", env!("CARGO_PKG_VERSION")));
+    detail(ui, &format!("Zohara Terminal {}", crate::VERSION));
     c
 }
